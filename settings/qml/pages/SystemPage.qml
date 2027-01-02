@@ -7,35 +7,25 @@ import Vela.Updates
 
 Page {
     CardGroup {
-        LinkCard {
-            icon: "video-display"
-            title: qsTr("Display")
+        PageLink {
+            destination: "display"
             description: qsTr("Monitors, brightness, resolution, scale")
-            onClicked: root.navigate("display")
         }
-        LinkCard {
-            icon: "audio-speakers"
-            title: qsTr("Sound")
+        PageLink {
+            destination: "sound"
             description: qsTr("Volume levels, output, input, sound devices")
-            onClicked: root.navigate("sound")
         }
-        LinkCard {
-            icon: "preferences-desktop-notification"
-            title: qsTr("Notifications")
+        PageLink {
+            destination: "notifications"
             description: qsTr("Alerts from apps and the system, do not disturb, their number by the clock")
-            onClicked: root.navigate("notifications")
         }
-        LinkCard {
-            icon: "preferences-system-power-management"
-            title: root.pages.power.title
+        PageLink {
+            destination: "power"
             description: Status.batteryPresent ? qsTr("Screen, sleep and battery notifications") : qsTr("Screen and sleep, power mode")
-            onClicked: root.navigate("power")
         }
-        LinkCard {
-            icon: "edit-paste"
-            title: qsTr("Clipboard")
+        PageLink {
+            destination: "clipboard"
             description: qsTr("Clipboard history (Win+V), clear")
-            onClicked: root.navigate("clipboard")
         }
         Card {
             id: credentialsCard
@@ -94,18 +84,14 @@ Page {
                 }
             ]
         }
-        LinkCard {
-            icon: "system-software-update"
-            title: qsTr("Updates")
+        PageLink {
+            destination: "updates"
             description: Updates.managedBySystem ? qsTr("Managed by your system")
                 : qsTr("Check for updates, what's new, update channel")
-            onClicked: root.navigate("updates")
         }
-        LinkCard {
-            icon: "help-about"
-            title: qsTr("About")
+        PageLink {
+            destination: "about"
             description: qsTr("Device specifications, rename your PC, operating system specifications")
-            onClicked: root.navigate("about")
         }
     }
 }

@@ -147,7 +147,7 @@ Page {
         title: qsTr("Clock")
         SwitchRow {
             icon: "view-calendar"
-            title: qsTr("Show the date")
+            title: qsTranslate("SettingsCatalog", "Show the date")
             description: qsTr("Under the time in the taskbar's clock")
             controlName: "clockDate"
             checked: Prefs.clockDate
@@ -155,7 +155,7 @@ Page {
         }
         SwitchRow {
             icon: "chronometer"
-            title: qsTr("Show seconds")
+            title: qsTranslate("SettingsCatalog", "Show seconds")
             description: qsTr("In the taskbar's clock")
             controlName: "clockSeconds"
             checked: Prefs.clockSeconds
@@ -168,7 +168,7 @@ Page {
         StyleChooser {
             surface: "taskbar"
             icon: "preferences-system-windows"
-            title: qsTr("Taskbar")
+            title: qsTranslate("SettingsCatalog", "Taskbar")
         }
         StyleChooser {
             surface: "notifications"
@@ -181,15 +181,13 @@ Page {
         title: qsTr("Related settings")
         LinkCard {
             icon: "preferences-system-time"
-            title: qsTr("Time format")
+            title: qsTranslate("SettingsCatalog", "Time format")
             description: qsTr("24-hour or 12-hour, in Date & time")
             onClicked: root.navigate("datetime")
         }
-        LinkCard {
-            icon: "preferences-desktop-notification"
-            title: qsTr("Notifications")
+        PageLink {
+            destination: "notifications"
             description: qsTr("Do not disturb, the number of notifications next to the clock")
-            onClicked: root.navigate("notifications")
         }
     }
 }

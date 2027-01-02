@@ -19,6 +19,7 @@ struct ext_foreign_toplevel_handle_v1;
 struct ext_foreign_toplevel_image_capture_source_manager_v1;
 struct ext_output_image_capture_source_manager_v1;
 struct ext_image_copy_capture_manager_v1;
+struct ext_image_capture_source_v1;
 
 // Window previews (for Alt+Tab), with the standard ext-foreign-toplevel-list
 // (every window has an identifier) and ext-image-copy-capture protocols. Each
@@ -63,6 +64,7 @@ private:
     struct Job;
     friend struct CaptureCallbacks;
 
+    bool beginCapture(ext_image_capture_source_v1* source, Job request);
     void finishJob(Job* job, bool ok);
     bool startPreview(quint64 token, const QString& id, bool screen) override;
     void cancelPreview(quint64 token) noexcept override;

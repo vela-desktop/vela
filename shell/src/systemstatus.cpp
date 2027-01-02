@@ -90,15 +90,18 @@ void SystemStatus::refreshNetwork()
         }
         m_networkReady = true;
         const auto deferred = std::exchange(m_deferredWifi, std::nullopt);
+        const auto clearConnection = [this] {
+            m_networkName.clear();
+            m_networkWireless = false;
+            m_wifiStrength = 0;
+            emit networkChanged();
+        };
         if (!props) {
             m_wifiRequest.cancel();
             m_networkConnected = false;
             m_wifiEnabled = false;
             m_wifiAvailable = false;
-            m_networkName.clear();
-            m_networkWireless = false;
-            m_wifiStrength = 0;
-            emit networkChanged();
+            clearConnection();
             return;
         }
         const uint state = props->value(QStringLiteral("State")).toUInt();
@@ -112,37 +115,26 @@ void SystemStatus::refreshNetwork()
         const QDBusObjectPath primary =
             qvariant_cast<QDBusObjectPath>(props->value(QStringLiteral("PrimaryConnection")));
         if (primary.path().isEmpty() || primary.path() == QLatin1String("/")) {
-            m_networkName.clear();
-            m_networkWireless = false;
-            m_wifiStrength = 0;
-            emit networkChanged();
+            clearConnection();
             return;
         }
         emit networkChanged();
         const QString activeInterface = nm + QStringLiteral(".Connection.Active");
         vela::dbus::getAll(system, nm, primary.path(), activeInterface, this,
-            [this, system, generation](std::optional<QVariantMap> active) {
+            [this, system, generation, clearConnection](std::optional<QVariantMap> active) {
                 if (generation != m_networkGeneration) {
                     return;
                 }
                 if (!active) {
-                    m_networkName.clear();
-                    m_networkWireless = false;
-                    m_wifiStrength = 0;
-                    emit networkChanged();
+                    clearConnection();
                     return;
                 }
                 m_networkName = active->value(QStringLiteral("Id")).toString();
                 const QString type = active->value(QStringLiteral("Type")).toString();
                 m_networkWireless = type == QLatin1String("802-11-wireless");
-                if (!m_networkWireless) {
-                    m_wifiStrength = 0;
-                    emit networkChanged();
-                    return;
-                }
                 const QDBusObjectPath ap =
                     qvariant_cast<QDBusObjectPath>(active->value(QStringLiteral("SpecificObject")));
-                if (ap.path().isEmpty() || ap.path() == QLatin1String("/")) {
+                if (!m_networkWireless || ap.path().isEmpty() || ap.path() == QLatin1String("/")) {
                     m_wifiStrength = 0;
                     emit networkChanged();
                     return;

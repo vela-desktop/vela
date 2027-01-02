@@ -23,6 +23,7 @@
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
 
+#include "test_check.h"
 #include "icon_cache.h"
 #include "icons.h"
 #include "../../common/steamgame.h"
@@ -41,14 +42,6 @@
 #if VELA_HAVE_RSVG
 #include <cairo.h>
 #endif
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
 
 #define BUDGET VELA_ICON_CACHE_BUDGET
 

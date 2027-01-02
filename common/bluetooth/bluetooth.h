@@ -103,11 +103,11 @@ public:
     Q_INVOKABLE void useAdapter(const QString& address);
     // Pairs, trusts and connects: "Add a device". added(path) once done.
     Q_INVOKABLE void add(const QString& path);
-    Q_INVOKABLE void connectDevice(const QString& path);
-    Q_INVOKABLE void disconnectDevice(const QString& path);
-    Q_INVOKABLE void removeDevice(const QString& path);
+    Q_INVOKABLE void connectDevice(const QString& path) { deviceCall(QStringLiteral("Connect"), path); }
+    Q_INVOKABLE void disconnectDevice(const QString& path) { deviceCall(QStringLiteral("Disconnect"), path); }
+    Q_INVOKABLE void removeDevice(const QString& path) { deviceCall(QStringLiteral("Remove"), path); }
     Q_INVOKABLE void rename(const QString& path, const QString& name);
-    Q_INVOKABLE void cancel(const QString& path);
+    Q_INVOKABLE void cancel(const QString& path) { deviceCall(QStringLiteral("Cancel"), path); }
     // response: "accept", "reject" or "cancel"; value: the passkey or PIN
     // typed (§7.2).
     Q_INVOKABLE void answer(const QString& id, const QString& response, const QString& value = {});

@@ -1159,18 +1159,9 @@ void vela_output_manager_init(struct vela_server *server)
 
 void vela_output_manager_finish(struct vela_server *server)
 {
-    if (server->output_fallback) {
-        wl_event_source_remove(server->output_fallback);
-        server->output_fallback = NULL;
-    }
-    if (server->lid_update) {
-        wl_event_source_remove(server->lid_update);
-        server->lid_update = NULL;
-    }
-    if (server->output_rearrange) {
-        wl_event_source_remove(server->output_rearrange);
-        server->output_rearrange = NULL;
-    }
+    vela_remove_source(&server->output_fallback);
+    vela_remove_source(&server->lid_update);
+    vela_remove_source(&server->output_rearrange);
     vela_output_preview_finish(server);
     wl_list_remove(&server->output_manager_apply.link);
     wl_list_remove(&server->output_manager_test.link);

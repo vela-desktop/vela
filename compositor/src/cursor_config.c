@@ -5,6 +5,7 @@
 
 #include "alloc/alloc.h"
 #include "kde_config.h"
+#include "path_security.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -13,15 +14,7 @@
 
 bool vela_cursor_theme_valid(const char *theme)
 {
-    if (!theme || !*theme || strcmp(theme, ".") == 0 || strcmp(theme, "..") == 0 || strchr(theme, '/')) {
-        return false;
-    }
-    for (const unsigned char *p = (const unsigned char *)theme; *p; ++p) {
-        if (*p < 32 || *p == 127) {
-            return false;
-        }
-    }
-    return true;
+    return vela_path_component_safe(theme);
 }
 
 static bool parse_size(const char *text, int *size)

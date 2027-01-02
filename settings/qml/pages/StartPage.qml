@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 // Personalization > Start (docs/start-menu.md §10): the Start button's icon
 // and what the Start menu shows, the shortcuts beside its Power button, how
@@ -12,23 +11,21 @@ import Vela.Controls
 Page {
     Component.onCompleted: Apps.ensureLoaded()
     CardGroup {
-        title: qsTr("Start")
+        title: qsTranslate("SettingsCatalog", "Start")
         StartIconCard {}
-        Card {
+        SwitchCard {
             icon: "pin"
             title: qsTr("Show pinned apps")
             description: qsTr("Above all apps. Turned off, Start opens on all apps and keeps your pins")
-            trailing: Switch {
-                objectName: "startPinned"
-                checked: Prefs.startPinned
-                onToggled: Prefs.startPinned = checked
-            }
+            switchName: "startPinned"
+            checked: Prefs.startPinned
+            onToggled: Prefs.startPinned = checked
         }
     }
 
     // The ids of shell/src/startshortcuts.h, in their order.
     CardGroup {
-        title: qsTr("Shortcuts beside Power")
+        title: qsTranslate("SettingsCatalog", "Shortcuts beside Power")
         Repeater {
             model: [
                 { id: "settings", icon: "preferences-system", title: qsTr("Settings") },
@@ -41,16 +38,14 @@ Page {
                 { id: "home", icon: "user-home", title: qsTr("Home folder") },
                 { id: "trash", icon: "user-trash", title: qsTr("Recycle Bin") }
             ]
-            delegate: Card {
+            delegate: SwitchCard {
                 id: shortcutCard
                 required property var modelData
                 icon: modelData.icon
                 title: modelData.title
-                trailing: Switch {
-                    objectName: "startShortcut:" + shortcutCard.modelData.id
-                    checked: Prefs.startShortcuts.indexOf(shortcutCard.modelData.id) >= 0
-                    onToggled: Prefs.setStartShortcut(shortcutCard.modelData.id, checked)
-                }
+                switchName: "startShortcut:" + shortcutCard.modelData.id
+                checked: Prefs.startShortcuts.indexOf(shortcutCard.modelData.id) >= 0
+                onToggled: Prefs.setStartShortcut(shortcutCard.modelData.id, checked)
             }
         }
     }
@@ -92,17 +87,15 @@ Page {
             title: modelData.title
             Repeater {
                 model: letterGroup.modelData.options
-                delegate: Card {
+                delegate: SwitchCard {
                     id: letterCard
                     required property var modelData
                     icon: modelData.icon
                     title: modelData.title
                     description: modelData.description
-                    trailing: Switch {
-                        objectName: "startLetter:" + letterCard.modelData.id
-                        checked: Prefs.startLetterFilter.indexOf(letterCard.modelData.id) >= 0
-                        onToggled: Prefs.setStartLetterOption(letterCard.modelData.id, checked)
-                    }
+                    switchName: "startLetter:" + letterCard.modelData.id
+                    checked: Prefs.startLetterFilter.indexOf(letterCard.modelData.id) >= 0
+                    onToggled: Prefs.setStartLetterOption(letterCard.modelData.id, checked)
                 }
             }
         }
@@ -110,7 +103,7 @@ Page {
 
     // "Hide from Start" in an app's menu puts it here.
     CardGroup {
-        title: qsTr("Hidden apps")
+        title: qsTranslate("SettingsCatalog", "Hidden apps")
         Card {
             visible: Prefs.startHidden.length === 0
             icon: "view-hidden"
@@ -119,7 +112,7 @@ Page {
         }
         Repeater {
             model: Prefs.startHidden
-            delegate: Card {
+            delegate: ActionCard {
                 id: hiddenApp
                 required property string modelData
                 // entry() isn't observable: again when the catalogue changes.
@@ -128,36 +121,30 @@ Page {
                 icon: app.iconName || "application-x-executable"
                 title: app.name || modelData
                 description: app.name ? "" : qsTr("Not installed")
-                trailing: Button {
-                    text: qsTr("Show")
-                    onClicked: Prefs.showInStart(hiddenApp.modelData)
-                }
+                buttonText: qsTr("Show")
+                onTriggered: Prefs.showInStart(hiddenApp.modelData)
             }
         }
     }
 
     CardGroup {
         title: qsTr("Search")
-        Card {
+        SwitchCard {
             icon: "view-history"
-            title: qsTr("Remember which apps I use")
+            title: qsTranslate("SettingsCatalog", "Remember which apps I use")
             description: qsTr("Among equal matches, the apps you open most come first. Kept on this computer only")
-            trailing: Switch {
-                objectName: "rememberAppUsage"
-                checked: Prefs.rememberAppUsage
-                onToggled: Prefs.rememberAppUsage = checked
-            }
+            switchName: "rememberAppUsage"
+            checked: Prefs.rememberAppUsage
+            onToggled: Prefs.rememberAppUsage = checked
         }
-        Card {
+        ActionCard {
             icon: "edit-clear-history"
             title: qsTr("Clear the history")
             description: qsTr("Start forgets the apps you have opened until now")
-            trailing: Button {
-                objectName: "clearAppUsage"
-                text: qsTr("Clear")
-                enabled: Prefs.rememberAppUsage
-                onClicked: Prefs.clearAppUsage()
-            }
+            buttonName: "clearAppUsage"
+            buttonText: qsTr("Clear")
+            usable: Prefs.rememberAppUsage
+            onTriggered: Prefs.clearAppUsage()
         }
     }
 

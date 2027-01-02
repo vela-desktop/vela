@@ -11,26 +11,13 @@ find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 find_library(PAM_LIBRARY pam REQUIRED)
 
 set(LOCK_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${LOCK_GENERATED_DIR})
-set(LOCK_PROTOCOL_SOURCES)
 # The cursor-shape protocol references zwp_tablet_tool_v2 even for mouse-only clients.
-foreach(xml
-        staging/cursor-shape/cursor-shape-v1.xml
-        unstable/tablet/tablet-unstable-v2.xml
-        staging/ext-session-lock/ext-session-lock-v1.xml
-        staging/fractional-scale/fractional-scale-v1.xml
-        stable/viewporter/viewporter.xml)
-    get_filename_component(name ${xml} NAME_WE)
-    set(header ${LOCK_GENERATED_DIR}/${name}-client-protocol.h)
-    set(code ${LOCK_GENERATED_DIR}/${name}-protocol.c)
-    add_custom_command(
-        OUTPUT ${header} ${code}
-        COMMAND ${WAYLAND_SCANNER} client-header ${LOCK_WAYLAND_PROTOCOLS_DIR}/${xml} ${header}
-        COMMAND ${WAYLAND_SCANNER} private-code ${LOCK_WAYLAND_PROTOCOLS_DIR}/${xml} ${code}
-        DEPENDS ${LOCK_WAYLAND_PROTOCOLS_DIR}/${xml}
-        COMMENT "Generating the ${name} client")
-    list(APPEND LOCK_PROTOCOL_SOURCES ${header} ${code})
-endforeach()
+vela_client_sources(LOCK_PROTOCOL_SOURCES ${WAYLAND_SCANNER} ${LOCK_GENERATED_DIR}
+    ${LOCK_WAYLAND_PROTOCOLS_DIR}/staging/cursor-shape/cursor-shape-v1.xml
+    ${LOCK_WAYLAND_PROTOCOLS_DIR}/unstable/tablet/tablet-unstable-v2.xml
+    ${LOCK_WAYLAND_PROTOCOLS_DIR}/staging/ext-session-lock/ext-session-lock-v1.xml
+    ${LOCK_WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml
+    ${LOCK_WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml)
 
 qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h password_field.h
     artwork.h background.h glyphs.h handshake.h keyboard.h onscreenkeyboard.h status.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})

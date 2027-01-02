@@ -16,7 +16,7 @@ import Vela.Controls
 Window {
     id: root
     visible: false
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     width: room + 420 + room
     height: room + d.panelHeight + room
     color: "transparent"
@@ -53,36 +53,21 @@ Window {
         function onDialogChanged() { root.show() }
     }
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
-        y: root.room
+        surface: panel
         width: 420
         height: d.panelHeight
-        scaleFrom: 1.05
-        duration: Theme.normal
         onClosed: {
             root.visible = false
             d.question = {}
         }
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: panel
             objectName: "bluetoothDialog"
-            anchors.fill: parent
-            radius: Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: 1
-            border.color: Theme.stroke
             Accessible.role: Accessible.Dialog
-            Accessible.name: qsTr("Bluetooth")
+            Accessible.name: qsTranslate("SettingsCatalog", "Bluetooth")
             Keys.onEscapePressed: view.decline()
 
             BluetoothQuestion {
@@ -98,7 +83,7 @@ Window {
                 }
             }
             // An answer refused (a code out of range, the screen locked...).
-            Text {
+            CaptionText {
                 id: error
                 objectName: "error"
                 x: 24
@@ -108,7 +93,6 @@ Window {
                 text: Bluetooth.error
                 textFormat: Text.PlainText
                 color: Theme.critical
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
             }
         }

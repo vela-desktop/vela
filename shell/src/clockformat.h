@@ -27,4 +27,21 @@ inline QString timeFormat(bool hour24, bool seconds = false)
     return seconds ? QStringLiteral("h:mm:ss AP") : QStringLiteral("h:mm AP");
 }
 
+struct Settings {
+    bool showDate = true;
+    bool use24 = true;
+    bool showSeconds = false;
+    bool notificationCount = true;
+
+    Settings() = default;
+    explicit Settings(const QSettings& settings)
+    {
+        showDate = settings.value(QStringLiteral("taskbar/showDate"), true).toBool();
+        use24 = vela::clock::hour24(settings);
+        showSeconds = settings.value(QStringLiteral("taskbar/clockSeconds"), false).toBool();
+        notificationCount = settings.value(QStringLiteral("taskbar/notificationCount"), true).toBool();
+    }
+    bool operator==(const Settings&) const = default;
+};
+
 } // namespace vela::clock

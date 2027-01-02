@@ -11,6 +11,18 @@
 
 #include <functional>
 
+class QFile;
+
+namespace vela::start {
+
+// Both Start catalogues use bounded records and retry failed writes at exit.
+inline constexpr int writeDelayMs = 10000;
+bool validAppId(const QString& id);
+bool openAppState(QFile& file);
+bool saveAppState(const QString& path, const QByteArray& text);
+
+} // namespace vela::start
+
 // How often and how recently each app was started from the shell, for
 // Start's search (docs/start-menu.md §4.2). Each launch adds 1 to an app's
 // score, and the score halves every 14 days. It is read once, when the

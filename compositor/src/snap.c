@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "snap.h"
+#include "listen.h"
 
 #include "alloc/alloc.h"
 #include "buffer.h"
@@ -221,9 +222,7 @@ void vela_snapping_destroy(struct vela_snapping *snapping)
         vela_node_destroy(&snapping->rect->node);
         vela_node_destroy(&snapping->preview->node);
     }
-    if (snapping->layouts_timer) {
-        wl_event_source_remove(snapping->layouts_timer);
-    }
+    vela_remove_source(&snapping->layouts_timer);
     free(snapping);
 }
 

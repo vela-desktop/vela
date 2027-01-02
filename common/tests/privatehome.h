@@ -13,8 +13,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QTemporaryDir>
+#include <QTest>
 
 #include <utility>
 
@@ -74,6 +76,18 @@ inline bool isolate()
     qputenv("VELA_OS_RELEASE", home().filePath(QStringLiteral("os-release")).toUtf8());
     qunsetenv("VELA_WALLPAPER");
     return true;
+}
+
+// Shell tests read QSettings under the same name as the running shell.
+// Construct the application only after setting up the private directories.
+template <typename Fixture> int runShellTest(int argc, char** argv)
+{
+    if (!isolate()) return 1;
+    QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
+    Fixture test;
+    return QTest::qExec(&test, argc, argv);
 }
 
 // A logo only in an icon theme ("themed-logo" in home()/themes/test, a PNG:

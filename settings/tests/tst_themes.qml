@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import Vela.Test
 import "../qml"
+import "../../common/tests/items.js" as Items
 
 // Personalization's themes: the gallery (ThemeGallery.qml), where a click or
 // the keyboard applies a theme at once and Undo goes back, and Themes' Reset
@@ -39,36 +40,14 @@ Item {
         when: windowShown
 
         function tiles() {
-            const found = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    const child = item.children[i]
-                    if (child.Accessible.role === Accessible.RadioButton && child.pictureHeight !== undefined) {
-                        found.push(child)
-                    }
-                    walk(child)
-                }
-            }
-            walk(gallery)
-            return found
+            return Items.descendants(gallery, child => child.Accessible.role === Accessible.RadioButton
+                && child.pictureHeight !== undefined)
         }
         function tile(text) {
             return tiles().find(t => t.text === text)
         }
         function visibleOf(item, type) {
-            const walk = node => {
-                for (let i = 0; i < node.children.length; ++i) {
-                    const child = node.children[i]
-                    if (String(child).startsWith(type) && child.visible) {
-                        return true
-                    }
-                    if (walk(child)) {
-                        return true
-                    }
-                }
-                return false
-            }
-            return walk(item)
+            return Items.find(item, child => child !== item && String(child).startsWith(type) && child.visible) !== null
         }
 
         function init() {

@@ -159,32 +159,27 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 source: Theme.versionedIcon(toast.icon)
             }
-            Text {
+            CaptionText {
                 anchors.verticalCenter: parent.verticalCenter
                 text: toast.appName
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
             }
         }
 
-        Text {
+        BodyText {
             width: parent.width - 20
             text: toast.summary
             textFormat: Text.PlainText // the spec's summary has no markup
             visible: text !== ""
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Theme.weightEmphasis
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
         }
-        Text {
+        BodyText {
             width: parent.width
             text: toast.body
             visible: text !== ""
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             textFormat: Text.StyledText // <b>, <i>, <a> from the spec
             wrapMode: Text.Wrap
             maximumLineCount: 4

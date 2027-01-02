@@ -53,26 +53,6 @@ Window {
         Menus.open(entries, p.x, p.y, { screen: root.screen ? root.screen.name : "", keyboard: !!keyboard })
     }
 
-    // The entries apps add for these files (KDE service menus), in their
-    // submenus: a group of their own in the menu, before Properties.
-    function serviceEntries(paths) {
-        const out = []
-        const submenus = Object.create(null) // a submenu may be called "constructor"
-        for (const a of ServiceMenus.actionsFor(paths)) {
-            const entry = { key: a.key, text: a.text, icon: a.icon, action: () => ServiceMenus.run(a.id, paths) }
-            if (a.submenu) {
-                if (!submenus[a.submenu]) {
-                    submenus[a.submenu] = { text: a.submenu, children: [] }
-                    out.push(submenus[a.submenu])
-                }
-                submenus[a.submenu].children.push(entry)
-            } else {
-                out.push(entry)
-            }
-        }
-        return out
-    }
-
     // The background: View, Sort by, Refresh, Undo, New...
     function desktopEntries() {
         const system = (key, text, icon, name) => ({ key: key, get text() { return text() }, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
@@ -130,7 +110,7 @@ Window {
             { separator: true },
             { key: "desktop.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(Desktop.directory) }
         )
-        const services = serviceEntries([Desktop.directory])
+        const services = ServiceMenu.entries(ServiceMenus, [Desktop.directory])
         if (services.length > 0) {
             entries.push({ separator: true }, ...services)
         }
@@ -202,7 +182,7 @@ Window {
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Desktop.copyAsPath(files) },
             { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", action: () => { FileActions.createLinks(files, Desktop.directory, removal); Desktop.refresh() } }
         )
-        const services = serviceEntries(files)
+        const services = ServiceMenu.entries(ServiceMenus, files)
         if (services.length > 0) {
             entries.push({ separator: true }, ...services)
         }
@@ -681,13 +661,12 @@ Window {
                         width: parent.width
                         height: icon.renaming ? editor.height + 4 : label.height
 
-                        Text {
+                        CaptionText {
                             id: label
                             visible: !icon.renaming
                             width: parent.width
                             text: icon.name
                             color: "white"
-                            font.pixelSize: Theme.fontCaption
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
                             maximumLineCount: icon.selected ? 6 : 2

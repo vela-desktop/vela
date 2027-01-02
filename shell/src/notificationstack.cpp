@@ -37,11 +37,6 @@ bool NotificationStack::leaving() const
     return std::any_of(m_rows.begin(), m_rows.end(), [](const Row& row) { return row.gone; });
 }
 
-int NotificationStack::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : count();
-}
-
 QHash<int, QByteArray> NotificationStack::roleNames() const
 {
     QHash<int, QByteArray> names = m_server->roleNames();

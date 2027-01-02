@@ -288,34 +288,30 @@ Page {
             brightness: page.output ? Brightness.outputs.find(o => o.name === page.output.name) : undefined
             onMoved: value => Brightness.setValue(page.output.name, value)
         }
-        Card {
+        SwitchCard {
             icon: "redshift-status-on"
-            title: qsTr("Night light")
+            title: qsTranslate("SettingsCatalog", "Night light")
             description: qsTr("Use warmer colors to help you sleep")
             clickable: true
             chevron: true
             onClicked: root.navigate("night-light")
-            trailing: Switch {
-                checked: Prefs.nightLight
-                onToggled: Prefs.nightLight = checked
-            }
+            checked: Prefs.nightLight
+            onToggled: Prefs.nightLight = checked
         }
     }
 
     CardGroup {
         visible: page.outputs.length > 1 && page.output !== null && page.output.enabled
         enabled: Displays.available && !Displays.pending
-        Card {
+        ActionCard {
             icon: "video-display"
             title: qsTr("Make this my main display")
             description: qsTr("Show notifications and the main taskbar on this display")
-            trailing: Button {
-                // An implicit fallback can already be main without being saved.
-                text: page.output && page.output.name === Displays.preferredPrimaryOutput
-                    ? qsTr("Main display") : qsTr("Make main")
-                usable: page.output && page.output.name !== Displays.preferredPrimaryOutput
-                onClicked: Displays.setPrimaryOutput(page.output.name)
-            }
+            // An implicit fallback can already be main without being saved.
+            buttonText: page.output && page.output.name === Displays.preferredPrimaryOutput
+                ? qsTr("Main display") : qsTr("Make main")
+            usable: page.output && page.output.name !== Displays.preferredPrimaryOutput
+            onTriggered: Displays.setPrimaryOutput(page.output.name)
         }
     }
 
@@ -323,107 +319,93 @@ Page {
         visible: page.output !== null
         enabled: Displays.available && !Displays.pending
         title: qsTr("Scale & layout")
-        Card {
+        ChoiceCard {
             icon: "zoom-in"
             title: qsTr("Scale")
             description: qsTr("Change the size of text, apps and other items")
-            trailing: Choice {
-                model: page.scales.map(s => ({ text: Math.round(s * 100) + "%" + (page.output && Math.abs(s - page.recommendedScale(page.output)) < 0.01 ? qsTr(" (recommended)", "scale") : "") }))
-                    .concat(page.output && page.scales.every(s => Math.abs(s - page.output.scale) > 0.001) ? [{ text: Math.round(page.output.scale * 100) + qsTr("% (custom)") }] : [])
-                currentIndex: {
-                    if (!page.output) return -1
-                    const i = page.scales.findIndex(s => Math.abs(s - page.output.scale) < 0.001)
-                    return i >= 0 ? i : page.scales.length
-                }
-                onChosen: index => { if (index < page.scales.length) page.change({ scale: page.scales[index] }) }
+            model: page.scales.map(s => ({ text: Math.round(s * 100) + "%" + (page.output && Math.abs(s - page.recommendedScale(page.output)) < 0.01 ? qsTr(" (recommended)", "scale") : "") }))
+                .concat(page.output && page.scales.every(s => Math.abs(s - page.output.scale) > 0.001) ? [{ text: Math.round(page.output.scale * 100) + qsTr("% (custom)") }] : [])
+            currentIndex: {
+                if (!page.output) return -1
+                const i = page.scales.findIndex(s => Math.abs(s - page.output.scale) < 0.001)
+                return i >= 0 ? i : page.scales.length
             }
+            onChosen: index => { if (index < page.scales.length) page.change({ scale: page.scales[index] }) }
         }
-        Card {
+        ChoiceCard {
             icon: "view-fullscreen"
             title: qsTr("Display resolution")
             description: qsTr("Adjust the resolution to fit your connected display")
-            trailing: Choice {
-                model: page.resolutions.map(r => ({ text: r.width + qsTr(" × ") + r.height + (r.preferred ? qsTr(" (recommended)", "resolution") : "") }))
-                currentIndex: page.output && page.output.current
-                    ? page.resolutions.findIndex(r => r.width === page.output.current.width && r.height === page.output.current.height) : -1
-                onChosen: index => {
-                    const r = page.resolutions[index]
-                    // The highest refresh rate for that resolution.
-                    const modes = page.output.modes.filter(m => m.width === r.width && m.height === r.height)
-                    modes.sort((a, b) => b.refresh - a.refresh)
-                    page.change({ width: r.width, height: r.height, refresh: modes[0].refresh })
-                }
+            model: page.resolutions.map(r => ({ text: r.width + qsTr(" × ") + r.height + (r.preferred ? qsTr(" (recommended)", "resolution") : "") }))
+            currentIndex: page.output && page.output.current
+                ? page.resolutions.findIndex(r => r.width === page.output.current.width && r.height === page.output.current.height) : -1
+            onChosen: index => {
+                const r = page.resolutions[index]
+                // The highest refresh rate for that resolution.
+                const modes = page.output.modes.filter(m => m.width === r.width && m.height === r.height)
+                modes.sort((a, b) => b.refresh - a.refresh)
+                page.change({ width: r.width, height: r.height, refresh: modes[0].refresh })
             }
         }
-        Card {
+        ChoiceCard {
             icon: "object-rotate-right"
             title: qsTr("Display orientation")
-            trailing: Choice {
-                model: page.transforms
-                currentIndex: page.output ? Math.max(0, page.transforms.findIndex(t => t.value === page.output.transform)) : -1
-                onChosen: index => page.change({ transform: page.transforms[index].value })
-            }
+            model: page.transforms
+            currentIndex: page.output ? Math.max(0, page.transforms.findIndex(t => t.value === page.output.transform)) : -1
+            onChosen: index => page.change({ transform: page.transforms[index].value })
         }
     }
 
     CardGroup {
         visible: page.output !== null && (page.refreshRates.some(r => r > 0) || page.outputs.length > 1)
         title: qsTr("Advanced")
-        Card {
+        ChoiceCard {
             visible: page.refreshRates.some(r => r > 0)
             enabled: Displays.available && !Displays.pending
             icon: "chronometer"
-            title: qsTr("Refresh rate")
+            title: qsTranslate("SettingsCatalog", "Refresh rate")
             description: qsTr("A higher refresh rate makes motion smoother, but uses more power")
-            trailing: Choice {
-                model: page.refreshRates.map(r => ({ text: (Math.round(r * 100) / 100).toLocaleString(Qt.locale(), "f", r % 1 < 0.005 || r % 1 > 0.995 ? 0 : 2) + " Hz" }))
-                currentIndex: page.output && page.output.current
-                    ? page.refreshRates.findIndex(r => Math.abs(r - page.output.current.refresh) < 0.01) : -1
-                onChosen: index => page.change({ width: page.output.current.width, height: page.output.current.height, refresh: page.refreshRates[index] })
-            }
+            model: page.refreshRates.map(r => ({ text: (Math.round(r * 100) / 100).toLocaleString(Qt.locale(), "f", r % 1 < 0.005 || r % 1 > 0.995 ? 0 : 2) + " Hz" }))
+            currentIndex: page.output && page.output.current
+                ? page.refreshRates.findIndex(r => Math.abs(r - page.output.current.refresh) < 0.01) : -1
+            onChosen: index => page.change({ width: page.output.current.width, height: page.output.current.height, refresh: page.refreshRates[index] })
         }
-        Card {
+        ActionCard {
             visible: page.outputs.length > 1
             enabled: Displays.available && !Displays.pending
             icon: "video-display"
             title: page.output && page.output.enabled ? qsTr("Disconnect this display") : qsTr("Use this display")
             description: page.output ? (page.output.description || page.output.name) + " (" + page.output.name + ")" : ""
-            trailing: Button {
-                text: page.output && page.output.enabled ? qsTr("Disconnect") : qsTr("Turn on")
-                usable: Displays.available && !Displays.pending && !(page.output && page.output.enabled && page.enabledOutputs.length <= 1)
-                onClicked: page.change({ enabled: !page.output.enabled })
-            }
+            buttonText: page.output && page.output.enabled ? qsTr("Disconnect") : qsTr("Turn on")
+            usable: Displays.available && !Displays.pending && !(page.output && page.output.enabled && page.enabledOutputs.length <= 1)
+            onTriggered: page.change({ enabled: !page.output.enabled })
         }
     }
 
     CardGroup {
         title: qsTr("Gaming")
-        Card {
+        ChoiceCard {
             icon: "chronometer"
             title: qsTr("Variable refresh rate")
             description: qsTr("The monitor follows the game's frames (VRR, FreeSync, G-Sync): no stutter or tearing. With some monitors the desktop can flicker, which is why it's usually for full screen only")
-            trailing: Choice {
-                readonly property var modes: ["no", "games", "always"]
-                model: [qsTr("Off"), qsTr("Full-screen games"), qsTr("Always")]
-                currentIndex: Math.max(0, modes.indexOf(Prefs.vrr))
-                onChosen: index => Prefs.vrr = modes[index]
-            }
+            readonly property var modes: ["no", "games", "always"]
+            model: [qsTr("Off"), qsTr("Full-screen games"), qsTr("Always")]
+            currentIndex: Math.max(0, modes.indexOf(Prefs.vrr))
+            onChosen: index => Prefs.vrr = modes[index]
         }
-        Card {
+        ChoiceCard {
             icon: "video-display"
             title: qsTr("Direct scanout")
             description: Prefs.scanoutOverridden
                 ? qsTr("Direct scanout is forced off by VELA_SCANOUT=0. Remove the override and restart Vela to enable it")
                 : qsTr("A full-screen game goes to the screen without being redrawn. If a game shows a black screen or garbled pictures, turn it off")
-            trailing: Choice {
-                enabled: !Prefs.scanoutOverridden
-                readonly property var modes: ["auto", "no"]
-                model: [qsTr("Automatic"), qsTr("Off", "direct scanout")]
-                currentIndex: Math.max(0, modes.indexOf(Prefs.directScanout))
-                onChosen: index => Prefs.directScanout = modes[index]
-            }
+            usable: !Prefs.scanoutOverridden
+            readonly property var modes: ["auto", "no"]
+            model: [qsTr("Automatic"), qsTr("Off", "direct scanout")]
+            currentIndex: Math.max(0, modes.indexOf(Prefs.directScanout))
+            onChosen: index => Prefs.directScanout = modes[index]
         }
-        Card {
+        SwitchCard {
             icon: "input-gaming"
             title: qsTr("Show every frame right away in full-screen games")
             description: Prefs.scanoutOverridden
@@ -431,11 +413,9 @@ Page {
                 : Prefs.directScanout === "no"
                     ? qsTr("Unavailable while direct scanout is off. Full-screen games are composited and cannot use asynchronous tearing")
                     : qsTr("Games that ask for it reach the screen without waiting for the monitor: less latency, with some tearing in the picture")
-            trailing: Switch {
-                enabled: !Prefs.scanoutOverridden && Prefs.directScanout !== "no"
-                checked: Prefs.tearing
-                onToggled: Prefs.tearing = checked
-            }
+            usable: !Prefs.scanoutOverridden && Prefs.directScanout !== "no"
+            checked: Prefs.tearing
+            onToggled: Prefs.tearing = checked
         }
     }
 
@@ -443,7 +423,7 @@ Page {
         title: qsTr("Related settings")
         Card {
             icon: "preferences-desktop-wallpaper"
-            title: qsTr("Background")
+            title: qsTranslate("SettingsCatalog", "Background")
             clickable: true
             chevron: true
             onClicked: root.navigate("background")
@@ -456,11 +436,9 @@ Page {
         title: qsTr("Keep these display settings?")
         buttons: [{ text: qsTr("Keep changes"), accent: true, value: "keep" }, { text: qsTr("Revert"), value: "cancel" }]
         onChosen: value => value === "keep" ? Displays.confirm() : Displays.revert()
-        Text {
+        BodyText {
             width: parent.width
             text: qsTr("Reverting to the previous display settings in ") + Displays.secondsRemaining + qsTr(" seconds.")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

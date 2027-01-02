@@ -163,10 +163,8 @@ Dialog {
         Column {
             width: parent.width
             spacing: 4
-            Text {
+            CaptionText {
                 text: qsTr("Brightness")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
             }
             Slider {
                 id: brightnessSlider
@@ -231,12 +229,10 @@ Dialog {
                     Keys.onReturnPressed: picker.accept()
                     Keys.onEnterPressed: picker.accept()
                 }
-                Text {
+                CaptionText {
                     objectName: "accentHexError"
                     visible: !picker.hexValid
                     text: qsTr("A hex code has six digits, 0-9 and A-F, as #1E90FF")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     width: parent.width
                     wrapMode: Text.Wrap
                 }

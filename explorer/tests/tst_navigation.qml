@@ -7,6 +7,7 @@ import Vela.Controls
 import "../qml"
 import "../../common/tests/colors.js" as Colors
 import "../qml/viewkeys.js" as ViewKeys
+import "../../common/tests/items.js" as Items
 
 // Files' navigation in the default look: the navigation pane (NavPane.qml)
 // on the tests' places (FakePlaces.qml), the address bar (AddressBar.qml)
@@ -268,14 +269,7 @@ Item {
         }
 
         function openArea(item, key) {
-            if (item.itemKey === key)
-                return item
-            for (const child of item.children) {
-                const match = openArea(child, key)
-                if (match)
-                    return match
-            }
-            return null
+            return Items.find(item, child => child.itemKey === key)
         }
         function test_touch_open_data() {
             return [{tag: "pinned", page: homePage, key: "/home/ada/Documents"},

@@ -5,6 +5,8 @@
 
 #include "buffer.h"
 
+#include "../../common/brightness_protocol.h"
+
 #include <inttypes.h>
 #include <math.h>
 #include <stdio.h>
@@ -50,38 +52,6 @@ bool vela_brightness_model_fail(struct vela_brightness_model *model)
     model->pending = false;
     model->target = model->confirmed;
     return changed;
-}
-
-// Digits only, no sign, no overflow; `*text` moves past them.
-static bool parse_u64(const char **text, uint64_t max, uint64_t *out)
-{
-    const char *c = *text;
-    if (*c < '0' || *c > '9') {
-        return false;
-    }
-    uint64_t n = 0;
-    for (; *c >= '0' && *c <= '9'; ++c) {
-        uint64_t digit = (uint64_t)(*c - '0');
-        if (n > (max - digit) / 10) {
-            return false;
-        }
-        n = n * 10 + digit;
-    }
-    *text = c;
-    *out = n;
-    return true;
-}
-
-static const char *after(const char *line, const char *word)
-{
-    size_t length = strlen(word);
-    return strncmp(line, word, length) == 0 && line[length] == ' ' ? line + length + 1 : NULL;
-}
-
-// "<a> <b>" with nothing after.
-static bool parse_pair(const char *text, uint64_t max_a, uint64_t *a, uint64_t *b)
-{
-    return parse_u64(&text, max_a, a) && *text++ == ' ' && parse_u64(&text, UINT32_MAX, b) && *text == '\0';
 }
 
 // What clients are shown, to tell whether a line changed it.
@@ -132,12 +102,13 @@ enum vela_brightness_line vela_brightness_model_line(struct vela_brightness_mode
         return VELA_BRIGHTNESS_LINE_IDLE;
     }
     struct shown before = shown(model);
+    const bool refused = line[0] == 'r';
     const char *rest;
     uint64_t a, b;
-    if ((rest = after(line, "state"))) {
-        const char *values = after(rest, "ready");
+    if ((rest = brightness_after(line, "state"))) {
+        const char *values = brightness_after(rest, "ready");
         if (values) {
-            if (!parse_pair(values, UINT32_MAX, &a, &b) || b == 0) {
+            if (!brightness_parse_pair(values, UINT32_MAX, &a, &b) || b == 0) {
                 return VELA_BRIGHTNESS_LINE_INVALID;
             }
             ready(model, (uint32_t)a, (uint32_t)b);
@@ -158,9 +129,8 @@ enum vela_brightness_line vela_brightness_model_line(struct vela_brightness_mode
                 forget(model);
             }
         }
-    } else if ((rest = after(line, "value")) || (rest = after(line, "refused"))) {
-        bool refused = line[0] == 'r';
-        if (!parse_pair(rest, UINT64_MAX, &a, &b)) {
+    } else if ((rest = brightness_after(line, refused ? "refused" : "value"))) {
+        if (!brightness_parse_pair(rest, UINT64_MAX, &a, &b)) {
             return VELA_BRIGHTNESS_LINE_INVALID;
         }
         if (!model->known) {

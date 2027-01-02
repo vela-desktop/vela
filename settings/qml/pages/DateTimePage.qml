@@ -32,27 +32,24 @@ Page {
                 font.pixelSize: 40
                 font.weight: Font.DemiBold
             }
-            Text {
+            BodyText {
                 text: {
                     const s = Qt.locale().toString(page.now, Dates.full)
                     return s.charAt(0).toUpperCase() + s.slice(1)
                 }
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
         }
     }
 
     CardGroup {
-        Card {
+        SwitchCard {
             icon: "chronometer"
             title: qsTr("Set time automatically")
             description: DateTime.canNtp ? qsTr("Sync the clock with a time server on the Internet") : qsTr("No time sync service installed")
-            trailing: Switch {
-                usable: DateTime.canNtp
-                checked: DateTime.ntp
-                onToggled: DateTime.setNtp(checked)
-            }
+            usable: DateTime.canNtp
+            checked: DateTime.ntp
+            onToggled: DateTime.setNtp(checked)
         }
         Card {
             icon: "preferences-system-time"
@@ -67,7 +64,7 @@ Page {
         Card {
             id: hours
             icon: "preferences-system-time"
-            title: qsTr("Time format")
+            title: qsTranslate("SettingsCatalog", "Time format")
             description: qsTr("In the taskbar, the notification center, the lock screen and here")
             // Each choice shows a time as it would read: 13:45 or 1:45 PM.
             readonly property date sample: new Date(2026, 0, 14, 13, 45)
@@ -83,7 +80,7 @@ Page {
         Card {
             id: dates
             icon: "preferences-system-time"
-            title: qsTr("Date format")
+            title: qsTranslate("SettingsCatalog", "Date format")
             description: qsTr("Everywhere in Vela")
             readonly property var orders: ["", "dmy", "mdy", "ymd"]
             function example(order) { return Qt.formatDate(hours.sample, Dates.numericFor(order)) }

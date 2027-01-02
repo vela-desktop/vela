@@ -131,23 +131,19 @@ Fill {
             x: card.icon !== "" ? 36 : 0
             width: parent.width - x - trailingRow.width - (card.chevron ? 28 : 0) - 16
             spacing: 1
-            Text {
+            BodyText {
                 width: parent.width
                 text: card.title
                 textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 wrapMode: card.titleLines > 1 ? Text.Wrap : Text.NoWrap
                 maximumLineCount: card.titleLines
                 elide: Text.ElideRight
             }
-            Text {
+            CaptionText {
                 visible: card.description !== ""
                 width: parent.width
                 text: card.description
                 textFormat: Text.PlainText
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
                 maximumLineCount: card.descriptionLines
                 elide: Text.ElideRight

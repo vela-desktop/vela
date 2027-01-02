@@ -13,7 +13,6 @@ Page {
         status: Status
     }
     readonly property var wifiDevice: Network.devices.find(d => d.type === "wifi")
-    readonly property var ethernetDevices: Network.devices.filter(d => d.type === "ethernet")
     property string expanded: "" // the device whose properties are open
 
     function stateText(d) {
@@ -41,10 +40,9 @@ Page {
                 font.pixelSize: Theme.fontSubtitle
                 font.weight: Font.DemiBold
             }
-            Text {
+            BodyText {
                 text: Status.networkConnected ? qsTr("Connected to the Internet") : qsTr("No connection")
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
         }
     }
@@ -57,30 +55,26 @@ Page {
     }
 
     // --- Wi-Fi ---
-    Card {
+    SwitchCard {
         visible: Status.wifiAvailable
         icon: "network-wireless"
-        title: qsTr("Wi-Fi")
+        title: qsTranslate("SettingsCatalog", "Wi-Fi")
         description: Status.wifiEnabled ? (page.wifiDevice && page.wifiDevice.connection !== "" ? qsTr("Connected to ") + page.wifiDevice.connection : qsTr("Not connected")) : qsTr("Off")
-        trailing: Switch {
-            checked: Status.wifiEnabled
-            onToggled: {
-                Status.setWifiEnabled(checked)
-                if (checked) scanLater.start()
-            }
+        checked: Status.wifiEnabled
+        onToggled: {
+            Status.setWifiEnabled(checked)
+            if (checked) scanLater.start()
         }
         Timer { id: scanLater; interval: 2000; onTriggered: Network.scan() }
     }
-    Card {
+    ActionCard {
         visible: Status.wifiAvailable && Status.wifiEnabled
         icon: "view-refresh"
         title: qsTr("Available networks")
         description: Network.scanning ? qsTr("Searching...") : Network.wifiNetworks.length + qsTr(" networks")
-        trailing: Button {
-            text: qsTr("Refresh")
-            usable: !Network.scanning
-            onClicked: Network.scan()
-        }
+        buttonText: qsTr("Refresh")
+        usable: !Network.scanning
+        onTriggered: Network.scan()
         contentItem: Column {
             width: parent.width
             spacing: 2
@@ -104,15 +98,11 @@ Page {
                     Column {
                         x: 36
                         anchors.verticalCenter: parent.verticalCenter
-                        Text {
+                        BodyText {
                             text: net.modelData.ssid
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                         }
-                        Text {
+                        CaptionText {
                             text: (net.modelData.active ? qsTr("Connected, ") : "") + (net.modelData.secure ? qsTr("secured") : qsTr("open"))
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
                     Row {
@@ -151,12 +141,11 @@ Page {
             }
         }
     }
-    Text {
+    BodyText {
         visible: Network.connectResult !== "" && Network.connectResult !== "ok"
         width: parent.width
         text: Network.connectResult
         color: Theme.critical
-        font.pixelSize: Theme.fontBody
         wrapMode: Text.Wrap
         topPadding: 4
         bottomPadding: 4
@@ -169,7 +158,7 @@ Page {
             id: deviceCard
             required property var modelData
             icon: modelData.type === "wifi" ? "network-wireless" : "network-wired"
-            title: (modelData.type === "wifi" ? qsTr("Wi-Fi") : qsTr("Ethernet")) + (Network.devices.filter(d => d.type === modelData.type).length > 1 ? " (" + modelData.device + ")" : "")
+            title: (modelData.type === "wifi" ? qsTranslate("SettingsCatalog", "Wi-Fi") : qsTr("Ethernet")) + (Network.devices.filter(d => d.type === modelData.type).length > 1 ? " (" + modelData.device + ")" : "")
             description: page.stateText(modelData) + (modelData.connection !== "" && modelData.type === "ethernet" ? " · " + modelData.connection : "")
             visible: modelData.type === "ethernet" || (modelData.type === "wifi" && modelData.ip !== undefined)
             clickable: true
@@ -195,18 +184,15 @@ Page {
                     delegate: Row {
                         required property var modelData
                         width: parent.width
-                        Text {
+                        BodyText {
                             width: 220
                             leftPadding: 36
                             text: modelData.label
                             color: Theme.textSecondary
-                            font.pixelSize: Theme.fontBody
                         }
-                        Text {
+                        BodyText {
                             width: parent.width - 220
                             text: modelData.value
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             wrapMode: Text.WrapAnywhere
                         }
                     }
@@ -244,11 +230,9 @@ Page {
         Column {
             width: parent.width
             spacing: 8
-            Text {
+            BodyText {
                 id: wifiLabel
                 text: qsTr("Enter the network security key")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
             }
             ReplyField {
                 id: password

@@ -9,56 +9,17 @@ import Vela.Controls
 // A click activates it; the right button asks for its menu; an app's row
 // can be dragged out as its launcher (onto the desktop or the taskbar),
 // like a tile.
-ListItem {
+LauncherRow {
     id: row
 
-    required property int index
     required property string kind
     required property string resultId
     required property string title
     required property string subtitle
-    required property string iconName
-    // The keyboard's row (Start's selection).
-    property bool current: false
-    property url launcherUrl
-    readonly property bool dragging: launcherDrag.active
-    signal activated()
-    signal contextRequested(real x, real y) // in the row's coordinates
-    signal launcherDropped()
 
     height: subtitle !== "" ? 56 : 48
-    checked: current
-    padding: 0
-    leftPadding: 12
-    rightPadding: 12
-    Accessible.role: Accessible.ListItem
     Accessible.name: title
     Accessible.description: subtitle
-    Accessible.selected: current
-
-    Drag.active: launcherDrag.active
-    Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction
-    Drag.proposedAction: Qt.CopyAction
-    Drag.mimeData: ({ "text/uri-list": launcherUrl.toString() })
-    Drag.onDragFinished: action => { if (action === Qt.CopyAction) row.launcherDropped() }
-
-    DragHandler {
-        id: launcherDrag
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-        enabled: row.launcherUrl.toString() !== ""
-        acceptedButtons: Qt.LeftButton
-        target: null
-    }
-
-    TapHandler {
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-        acceptedButtons: Qt.RightButton
-        onTapped: eventPoint => row.contextRequested(eventPoint.position.x, eventPoint.position.y)
-    }
-
-    TouchPress { id: touch; inFlickable: true }
-    onClicked: touch.choose(row.activated, () => row.contextRequested(touch.position.x, touch.position.y))
 
     contentItem: Item {
         WindowIcon {
@@ -81,22 +42,19 @@ ListItem {
             }
             spacing: 2
 
-            Text {
+            BodyText {
                 objectName: "resultTitle"
                 width: parent.width
                 text: row.title
                 color: row.expressive && row.selected ? Theme.secondaryContainerText : Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: row.font.weight
                 elide: Text.ElideRight
             }
-            Text {
+            CaptionText {
                 objectName: "resultSubtitle"
                 width: parent.width
                 visible: text !== ""
                 text: row.subtitle
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
         }

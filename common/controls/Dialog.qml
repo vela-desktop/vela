@@ -202,7 +202,7 @@ Item {
                         font.weight: dialog.expressive ? Font.Normal : Font.DemiBold
                         wrapMode: Text.Wrap
                     }
-                    Text {
+                    BodyText {
                         objectName: "text"
                         width: parent.width
                         textFormat: Text.PlainText
@@ -210,7 +210,6 @@ Item {
                         visible: text !== ""
                         // M3: the supporting text in on surface variant.
                         color: dialog.expressive ? Theme.dialogDetail : Theme.dialogInk
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
                     Item {

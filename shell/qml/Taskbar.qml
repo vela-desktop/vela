@@ -146,9 +146,6 @@ Window {
     readonly property var shownModel: Tray.createProjection(root)
     onTrayIconsChanged: if (shownModel) shownModel.setEntries(trayIcons.shown.map(item => Tray.entryAt(item.row)))
 
-    function trayKeyShown(key) {
-        return Config.taskbarTrayShown.indexOf(key) >= 0
-    }
     // Puts an icon on the taskbar before the shown icon `before` (by key; ""
     // after the last), or in the drawer with `shown` false. The keys of apps
     // not running now keep their place in the list.
@@ -1014,15 +1011,7 @@ Window {
             }
             root.openAbove(entries, transferIndicator, true, { minWidth: 360 })
         }
-        Fill {
-            anchors {
-                fill: parent
-                topMargin: root.vertical ? 2 : 8 + root.inset
-                bottomMargin: root.vertical ? 2 : 8 + root.inset
-                leftMargin: root.vertical ? 6 : 0
-                rightMargin: root.vertical ? 6 : 0
-            }
-            radius: root.style.corner(8, Theme.radius)
+        TrayFill {
             color: transferMouse.pressed ? Theme.subtlePressed
                 : transferMouse.pointing ? Theme.subtleHover : Theme.subtleRest
         }
@@ -1032,13 +1021,12 @@ Window {
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             name: "document-save"
         }
-        Text {
+        CaptionText {
             x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width - 6
             y: root.vertical ? parent.height - height - 5 : Math.round((parent.height - height) / 2)
             text: transferIndicator.progress >= 0 ? transferIndicator.progress + "%"
                 : String(Transfers.activeCount)
             color: Theme.text
-            font.pixelSize: Theme.fontCaption
         }
         TaskbarArea {
             id: transferMouse
@@ -1256,25 +1244,72 @@ Window {
         color: Theme.accent
     }
 
+    component TrayFill: Fill {
+        anchors {
+            fill: parent
+            topMargin: root.vertical ? 2 : 8 + root.inset
+            bottomMargin: root.vertical ? 2 : 8 + root.inset
+            leftMargin: root.vertical ? 6 : 0
+            rightMargin: root.vertical ? 6 : 0
+        }
+        radius: root.style.corner(8, Theme.radius)
+    }
+
+    component TrayIndicator: Item {
+        id: indicator
+        required property string tooltipText
+        property bool fade: false
+        property alias acceptedButtons: mouse.acceptedButtons
+        signal activated(bool moved)
+        width: visible ? 32 : 0
+
+        function showTooltip() {
+            Menus.tooltip = { text: tooltipText, center: root.centerOnScreen(indicator),
+                              screen: root.screenName, owner: objectName }
+        }
+        function hideTooltip() {
+            delay.stop()
+            if (Menus.tooltip && Menus.tooltip.owner === objectName)
+                Menus.tooltip = null
+        }
+        // Every display has a taskbar. Refresh only the tooltip under the pointer.
+        onTooltipTextChanged: {
+            if (Menus.tooltip && Menus.tooltip.owner === objectName && Menus.tooltip.screen === root.screenName)
+                showTooltip()
+        }
+        onVisibleChanged: if (!visible) hideTooltip()
+
+        Timer {
+            id: delay
+            interval: 500
+            onTriggered: indicator.showTooltip()
+        }
+        TrayFill {
+            color: mouse.pressed ? Theme.subtlePressed : indicator.fade || mouse.pointing ? Theme.subtleHover : Theme.subtleRest
+            opacity: !indicator.fade || mouse.pressed || mouse.pointing ? 1 : 0
+            Behavior on opacity { enabled: indicator.fade; NumberAnimation { duration: Theme.fast } }
+        }
+        TaskbarArea {
+            id: mouse
+            onPointingChanged: pointing ? delay.restart() : indicator.hideTooltip()
+            onClicked: {
+                indicator.hideTooltip()
+                indicator.activated(touch.touching && touch.moved)
+            }
+        }
+    }
+
     // The screen being shared or recorded (docs/screen-sharing.md §6): a
     // screen with a red dot, who and what in the tooltip, and a menu listing
     // each app; picking one brings it forward, where its own "Stop sharing" is.
-    Item {
+    TrayIndicator {
         id: screenSharing
         objectName: "screenSharing"
         visible: root.primary && Sharing.active
         anchors { right: microphone.left; top: parent.top; bottom: parent.bottom }
-        width: visible ? 32 : 0
+        tooltipText: Sharing.summary
+        onActivated: screenSharing.openMenu()
 
-        function showTooltip() {
-            Menus.tooltip = { text: Sharing.summary, center: root.centerOnScreen(screenSharing), screen: root.screenName, owner: "screenSharing" }
-        }
-        function hideTooltip() {
-            sharingTooltipDelay.stop()
-            if (Menus.tooltip && Menus.tooltip.owner === "screenSharing") {
-                Menus.tooltip = null
-            }
-        }
         function show(user) {
             if (!(user.desktopId && Tasks.showApp(user.desktopId))) {
                 if (!user.window) return
@@ -1297,32 +1332,6 @@ Window {
             }
             root.openAbove(entries, screenSharing, true, { minWidth: 260 })
         }
-        Connections {
-            target: Sharing
-            function onSummaryChanged() {
-                if (Menus.tooltip && Menus.tooltip.owner === "screenSharing") {
-                    screenSharing.showTooltip()
-                }
-            }
-        }
-        onVisibleChanged: if (!visible) hideTooltip()
-
-        Timer {
-            id: sharingTooltipDelay
-            interval: 500
-            onTriggered: screenSharing.showTooltip()
-        }
-        Fill {
-            anchors {
-                fill: parent
-                topMargin: root.vertical ? 2 : 8 + root.inset
-                bottomMargin: root.vertical ? 2 : 8 + root.inset
-                leftMargin: root.vertical ? 6 : 0
-                rightMargin: root.vertical ? 6 : 0
-            }
-            radius: root.style.corner(8, Theme.radius)
-            color: sharingMouse.pressed ? Theme.subtlePressed : sharingMouse.pointing ? Theme.subtleHover : Theme.subtleRest
-        }
         Icon {
             id: sharingIcon
             anchors.centerIn: parent
@@ -1339,83 +1348,41 @@ Window {
             x: sharingIcon.x + sharingIcon.width - 5
             y: sharingIcon.y + sharingIcon.height - 6
         }
-        TaskbarArea {
-            id: sharingMouse
-            onPointingChanged: pointing ? sharingTooltipDelay.restart() : screenSharing.hideTooltip()
-            onClicked: {
-                screenSharing.hideTooltip()
-                screenSharing.openMenu()
-            }
-        }
     }
 
     // The microphone in use (docs/audio.md §7.2), like Windows: who listens
     // in the tooltip, a click opens Settings > Sound.
-    Item {
+    TrayIndicator {
         id: microphone
         objectName: "microphone"
         visible: root.primary && Audio.microphoneUsers.length > 0
         anchors { right: caffeine.left; top: parent.top; bottom: parent.bottom }
-        width: visible ? 32 : 0
+        onActivated: System.trigger("sound-settings")
 
-        readonly property string tooltipText: {
+        tooltipText: {
             const users = Audio.microphoneUsers
             if (users.length === 1) {
                 return qsTr("%1 is using your microphone").arg(users[0].name)
             }
             return [qsTr("These apps are using your microphone:")].concat(users.map(u => u.name)).join("\n")
         }
-        function showTooltip() {
-            Menus.tooltip = { text: microphone.tooltipText, center: root.centerOnScreen(microphone), screen: root.screenName, owner: "microphone" }
-        }
-        function hideTooltip() {
-            tooltipDelay.stop()
-            if (Menus.tooltip && Menus.tooltip.owner === "microphone") {
-                Menus.tooltip = null
-            }
-        }
-        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "microphone") showTooltip()
-        onVisibleChanged: if (!visible) hideTooltip()
-
-        Timer {
-            id: tooltipDelay
-            interval: 500
-            onTriggered: microphone.showTooltip()
-        }
-        Fill {
-            anchors {
-                fill: parent
-                topMargin: root.vertical ? 2 : 8 + root.inset
-                bottomMargin: root.vertical ? 2 : 8 + root.inset
-                leftMargin: root.vertical ? 6 : 0
-                rightMargin: root.vertical ? 6 : 0
-            }
-            radius: root.style.corner(8, Theme.radius)
-            color: microphoneMouse.pressed ? Theme.subtlePressed : microphoneMouse.pointing ? Theme.subtleHover : Theme.subtleRest
-        }
         Icon {
             anchors.centerIn: parent
             name: "audio-input-microphone"
-        }
-        TaskbarArea {
-            id: microphoneMouse
-            onPointingChanged: pointing ? tooltipDelay.restart() : microphone.hideTooltip()
-            onClicked: {
-                microphone.hideTooltip()
-                System.trigger("sound-settings")
-            }
         }
     }
 
     // Caffeine (keep awake, compositor/src/lock.c): always here, faint while
     // off. Either click lists the durations; the remaining time is in the
     // tooltip and at the top of the menu. Breeze's only cup is KTeaTime's.
-    Item {
+    TrayIndicator {
         id: caffeine
         objectName: "caffeine"
         visible: root.primary
         anchors { right: systemIcons.left; top: parent.top; bottom: parent.bottom }
-        width: visible ? 32 : 0
+        fade: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActivated: caffeine.openMenu()
 
         function remainingText(secs) {
             const minutes = Math.ceil(secs / 60)
@@ -1427,20 +1394,9 @@ Window {
             }
             return qsTr("%1 h %2 min remaining").arg(Math.floor(minutes / 60)).arg(minutes % 60)
         }
-        readonly property string tooltipText: !Access.caffeine ? qsTr("Caffeine: off")
+        tooltipText: !Access.caffeine ? qsTr("Caffeine: off")
             : Access.caffeineSecs > 0 ? qsTr("Caffeine: %1").arg(remainingText(Access.caffeineSecs))
             : qsTr("Caffeine: keeping the computer awake")
-        function showTooltip() {
-            Menus.tooltip = { text: caffeine.tooltipText, center: root.centerOnScreen(caffeine), screen: root.screenName, owner: "caffeine" }
-        }
-        function hideTooltip() {
-            caffeineTooltipDelay.stop()
-            if (Menus.tooltip && Menus.tooltip.owner === "caffeine") {
-                Menus.tooltip = null
-            }
-        }
-        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "caffeine") showTooltip()
-        onVisibleChanged: if (!visible) hideTooltip()
 
         // The selected preset, not the time left (which keeps decreasing).
         function openMenu() {
@@ -1468,38 +1424,11 @@ Window {
             root.openAbove(entries, caffeine, true, { minWidth: 220 })
         }
 
-        Timer {
-            id: caffeineTooltipDelay
-            interval: 500
-            onTriggered: caffeine.showTooltip()
-        }
-        Fill {
-            anchors {
-                fill: parent
-                topMargin: root.vertical ? 2 : 8 + root.inset
-                bottomMargin: root.vertical ? 2 : 8 + root.inset
-                leftMargin: root.vertical ? 6 : 0
-                rightMargin: root.vertical ? 6 : 0
-            }
-            radius: root.style.corner(8, Theme.radius)
-            color: caffeineMouse.pressed ? Theme.subtlePressed : Theme.subtleHover
-            opacity: caffeineMouse.pressed || caffeineMouse.pointing ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-        }
         Icon {
             anchors.centerIn: parent
             name: "kteatime-symbolic"
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-        }
-        TaskbarArea {
-            id: caffeineMouse
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onPointingChanged: pointing ? caffeineTooltipDelay.restart() : caffeine.hideTooltip()
-            onClicked: {
-                caffeine.hideTooltip()
-                caffeine.openMenu()
-            }
         }
     }
 
@@ -1582,31 +1511,20 @@ Window {
     // The battery, a button of its own as Caffeine: either click lists the
     // power modes and leads to its settings (docs/taskbar.md §3). The charge
     // and the source are in the tooltip and at the top of the menu.
-    Item {
+    TrayIndicator {
         id: battery
         objectName: "battery"
         visible: root.primary && Status.batteryPresent
         anchors { right: clock.left; top: parent.top; bottom: parent.bottom; rightMargin: 2 }
-        width: visible ? 32 : 0
+        fade: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onActivated: moved => { if (!moved) battery.openMenu() }
 
-        readonly property string tooltipText: Menus.batteryText()
+        tooltipText: Menus.batteryText()
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Battery")
         Accessible.description: tooltipText
         Accessible.onPressAction: openMenu()
-        function showTooltip() {
-            Menus.tooltip = { text: battery.tooltipText, center: root.centerOnScreen(battery), screen: root.screenName, owner: "battery" }
-        }
-        function hideTooltip() {
-            batteryTooltipDelay.stop()
-            if (Menus.tooltip && Menus.tooltip.owner === "battery") {
-                Menus.tooltip = null
-            }
-        }
-        // Each display's taskbar has one: only the one pointed at answers.
-        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "battery"
-                                  && Menus.tooltip.screen === root.screenName) showTooltip()
-        onVisibleChanged: if (!visible) hideTooltip()
 
         function openMenu() {
             const names = () => ({ "power-saver": qsTr("&Energy saver"), "balanced": qsTr("&Balanced"),
@@ -1628,37 +1546,9 @@ Window {
             root.openAbove(entries, battery, true, { minWidth: 220 })
         }
 
-        Timer {
-            id: batteryTooltipDelay
-            interval: 500
-            onTriggered: battery.showTooltip()
-        }
-        Fill {
-            anchors {
-                fill: parent
-                topMargin: root.vertical ? 2 : 8 + root.inset
-                bottomMargin: root.vertical ? 2 : 8 + root.inset
-                leftMargin: root.vertical ? 6 : 0
-                rightMargin: root.vertical ? 6 : 0
-            }
-            radius: root.style.corner(8, Theme.radius)
-            color: batteryMouse.pressed ? Theme.subtlePressed : Theme.subtleHover
-            opacity: batteryMouse.pressed || batteryMouse.pointing ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Theme.fast } }
-        }
         Icon {
             anchors.centerIn: parent
             name: Status.batteryIconName
-        }
-        TaskbarArea {
-            id: batteryMouse
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            onPointingChanged: pointing ? batteryTooltipDelay.restart() : battery.hideTooltip()
-            onClicked: {
-                battery.hideTooltip()
-                if (touch.touching && touch.moved) return
-                battery.openMenu()
-            }
         }
     }
 
@@ -1748,7 +1638,7 @@ Window {
             anchors.verticalCenterOffset: root.vertical && badge.visible ? (badge.height + 2) / 2 : 0
             spacing: 1
 
-            Text {
+            CaptionText {
                 // To the right on a row, centered on a column: not by
                 // anchors, which do not come back when the bar returns to a
                 // row.
@@ -1764,23 +1654,20 @@ Window {
                     return root.vertical && clock.meridiem ? full.replace(clock.meridiem, "").trim() : full
                 }
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
                 font.features: { "tnum": 1 }
             }
-            Text {
+            CaptionText {
                 x: Math.round((clockColumn.width - width) / 2)
                 visible: root.vertical && clock.hasMeridiem
                 text: visible ? clock.meridiem : ""
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
             }
-            Text {
+            CaptionText {
                 objectName: "taskbarDate"
                 x: root.vertical ? Math.round((clockColumn.width - width) / 2) : clockColumn.width - width
                 visible: Config.clockDate
                 text: Qt.formatDate(clock.now, root.vertical ? Dates.numericDayMonth : Dates.numeric)
                 color: Theme.text
-                font.pixelSize: Theme.fontCaption
             }
         }
 

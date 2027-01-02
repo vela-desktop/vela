@@ -79,16 +79,11 @@ NavigationPane {
                 }
             }
         }
-        DropArea {
+        FileDrop {
             id: drop
-            anchors.fill: parent
+            operations: placesPane.operations
+            destination: entry.location
             enabled: !placesPane.chooser && entry.droppable
-            onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-            onDropped: drop => {
-                const act = placesPane.operations.dropActionFromModifiers()
-                placesPane.operations.drop(drop.urls.map(u => u.toString()), entry.location, act)
-                drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-            }
         }
     }
 

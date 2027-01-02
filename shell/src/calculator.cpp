@@ -417,44 +417,24 @@ private:
         // Functions take what follows, with or without parentheses: "ln 2".
         // In parentheses the argument ends at their close, and what follows
         // applies to the result: sin(30)^2 is 0.25.
-        using Function = double (*)(double, bool*);
+        struct Result {
+            double value = 0;
+            bool valid = true;
+        };
+        using Function = Result (*)(double);
         static const std::pair<const char*, Function> functions[] = {
-            { "sqrt",
-                [](double x, bool* ok) {
-                    *ok = x >= 0;
-                    return std::sqrt(x);
-                } },
-            { "abs",
-                [](double x, bool* ok) {
-                    *ok = true;
-                    return std::fabs(x);
-                } },
-            { "ln",
-                [](double x, bool* ok) {
-                    *ok = x > 0;
-                    return std::log(x);
-                } },
-            { "log",
-                [](double x, bool* ok) {
-                    *ok = x > 0;
-                    return std::log10(x);
-                } },
-            { "sin",
-                [](double x, bool* ok) {
-                    *ok = true;
-                    return std::sin(x * std::numbers::pi / 180);
-                } },
-            { "cos",
-                [](double x, bool* ok) {
-                    *ok = true;
-                    return std::cos(x * std::numbers::pi / 180);
-                } },
+            { "sqrt", [](double x) { return Result { std::sqrt(x), x >= 0 }; } },
+            { "abs", [](double x) { return Result { std::fabs(x) }; } },
+            { "ln", [](double x) { return Result { std::log(x), x > 0 }; } },
+            { "log", [](double x) { return Result { std::log10(x), x > 0 }; } },
+            { "sin", [](double x) { return Result { std::sin(x * std::numbers::pi / 180) }; } },
+            { "cos", [](double x) { return Result { std::cos(x * std::numbers::pi / 180) }; } },
             { "tan",
-                [](double x, bool* ok) {
+                [](double x) {
                     // Undefined at 90° and the like, not a huge number.
-                    const double c = std::cos(x * std::numbers::pi / 180);
-                    *ok = std::fabs(c) > 1e-12;
-                    return std::sin(x * std::numbers::pi / 180) / c;
+                    const double radians = x * std::numbers::pi / 180;
+                    const double c = std::cos(radians);
+                    return Result { std::sin(radians) / c, std::fabs(c) > 1e-12 };
                 } },
         };
         for (const auto& [function, apply] : functions) {
@@ -467,9 +447,8 @@ private:
                 if (m_failed) {
                     return 0;
                 }
-                bool ok = false;
-                const double value = apply(argument, &ok);
-                return ok ? value : fail();
+                const Result result = apply(argument);
+                return result.valid ? result.value : fail();
             }
         }
         return fail();

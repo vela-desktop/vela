@@ -20,14 +20,13 @@
 // wins, "key[$d]" deletes the key over the files below, and KConfig's
 // escapes (\s \t \n \r \\ \xNN) are resolved.
 
-#include <stdbool.h>
+#include "util.h"
 
-// The files of `name`, most important first, each allocated: free them with
-// vela_kde_files_free(). Bases that aren't absolute don't count. Returns how
-// many (0 with *files NULL when no base is usable).
-int vela_kde_config_files(
-    char ***files, const char *name, const char *config_home, const char *home, const char *config_dirs);
-void vela_kde_files_free(char **files, int count);
+// Most important first. Bases that aren't absolute don't count.
+// The caller owns the list and frees it with vela_strings_free().
+struct vela_strings vela_kde_config_files(
+    const char *name, const char *config_home, const char *home, const char *config_dirs);
+struct vela_strings vela_kde_session_files(const char *name);
 
 // The keys of `group` across `files` (most important first): values[i] stays
 // empty when no file sets keys[i]. A file that is missing or can't be opened

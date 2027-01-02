@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "util.h"
+#include "alloc/alloc.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -26,36 +27,6 @@ struct timespec vela_ns_timespec(int64_t ns)
 {
     struct timespec t = { .tv_sec = (time_t)(ns / VELA_NS_PER_SEC), .tv_nsec = (long)(ns % VELA_NS_PER_SEC) };
     return t;
-}
-
-size_t vela_utf8_char_length(const unsigned char *s, size_t remaining)
-{
-    unsigned char b0 = s[0];
-    if (b0 < 0x80) {
-        return 1;
-    }
-    if (b0 >= 0xC2 && b0 <= 0xDF) {
-        return remaining >= 2 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
-    }
-    if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
-            return 0;
-        }
-        return 3;
-    }
-    if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
-            return 0;
-        }
-        if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
-            return 0;
-        }
-        return 4;
-    }
-    return 0;
 }
 
 bool vela_env_flag(const char *name)
@@ -108,4 +79,48 @@ bool vela_desktop_names(const char *current, char *out, size_t size)
         name += *name ? 1 : 0;
     }
     return true;
+}
+
+bool vela_strings_contains(const struct vela_strings *list, const char *text)
+{
+    for (int i = 0; i < list->count; ++i) {
+        if (strcmp(list->items[i], text) == 0) return true;
+    }
+    return false;
+}
+
+void vela_strings_take(struct vela_strings *list, char *text)
+{
+    list->items = vela_grow(list->items, &list->capacity, list->count + 1, sizeof(*list->items));
+    list->items[list->count++] = text;
+}
+
+void vela_strings_push(struct vela_strings *list, const char *text)
+{
+    vela_strings_take(list, vela_strdup(text));
+}
+
+void vela_strings_split(struct vela_strings *list, const char *text, char separator, bool deduplicate)
+{
+    while (*text) {
+        const char *end = strchr(text, separator);
+        size_t length = end ? (size_t)(end - text) : strlen(text);
+        if (length) {
+            char *item = vela_strndup(text, length);
+            if (deduplicate && vela_strings_contains(list, item)) {
+                free(item);
+            } else {
+                vela_strings_take(list, item);
+            }
+        }
+        if (!end) break;
+        text = end + 1;
+    }
+}
+
+void vela_strings_free(struct vela_strings *list)
+{
+    for (int i = 0; i < list->count; ++i) free(list->items[i]);
+    free(list->items);
+    *list = (struct vela_strings) { 0 };
 }

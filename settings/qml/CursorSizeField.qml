@@ -99,20 +99,17 @@ Row {
             focus: true
             contentItem: Column {
                 spacing: 8
-                Text {
+                BodyText {
                     width: parent.width
                     text: qsTr("Why these sizes")
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                     font.weight: Font.DemiBold
                     wrapMode: Text.Wrap
                 }
-                Text {
+                BodyText {
                     objectName: "whyText"
                     width: parent.width
                     text: help.explanation
                     color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
                     lineHeight: 1.15
                     wrapMode: Text.Wrap
                     textFormat: Text.PlainText

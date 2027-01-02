@@ -54,11 +54,6 @@ SearchResults::SearchResults(AppModel* apps, QObject* parent)
     connect(m_apps, &QAbstractItemModel::dataChanged, this, follow);
 }
 
-int SearchResults::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : count();
-}
-
 QVariant SearchResults::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size()) {

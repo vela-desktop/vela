@@ -1,17 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "test_check.h"
 #include "lock_retry_policy.h"
 #include <stdlib.h>
 #include <stdio.h>
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__); \
-        return EXIT_FAILURE; \
-    } \
-} while (0)
 
 int main(void)
 {

@@ -165,11 +165,6 @@ static int64_t ceil_div(int64_t a, int64_t b)
     return -floor_div(-a, b);
 }
 
-static int clamp_int(int64_t value)
-{
-    return value < INT_MIN ? INT_MIN : value > INT_MAX ? INT_MAX : (int)value;
-}
-
 // A line laid out by HarfBuzz; the width in 26.6.
 struct shaped {
     hb_buffer_t *buffer;
@@ -221,7 +216,7 @@ static void fit(
     const struct shaped *line, const struct shaped *ellipsis, unsigned keep, bool cut, struct vela_text_layout *layout)
 {
     if (!cut) {
-        layout->fit_min = clamp_int(ceil_div(line->width, 64) > 1 ? ceil_div(line->width, 64) : 1);
+        layout->fit_min = vela_saturate_int(ceil_div(line->width, 64) > 1 ? ceil_div(line->width, 64) : 1);
         layout->fit_max = INT_MAX;
         return;
     }
@@ -239,8 +234,8 @@ static void fit(
         int64_t next = floor_div(width + line->positions[keep].x_advance + ellipsis->width - 1, 64);
         high = next < high ? next : high;
     }
-    layout->fit_min = clamp_int(low);
-    layout->fit_max = clamp_int(high);
+    layout->fit_min = vela_saturate_int(low);
+    layout->fit_max = vela_saturate_int(high);
 }
 
 bool vela_text_fits(const struct vela_text_layout *layout, int max_width)
@@ -320,7 +315,7 @@ static void draw_glyphs(struct vela_text *text, const struct shaped *line, unsig
         FT_GlyphSlot slot = face->glyph;
         struct placed *glyph = &glyphs[*drawn];
         if (take_coverage(text->library, &slot->bitmap, glyph)) {
-            glyph->x = clamp_int(whole + slot->bitmap_left);
+            glyph->x = vela_saturate_int(whole + slot->bitmap_left);
             glyph->y = y - slot->bitmap_top;
             ++*drawn;
         }
@@ -373,7 +368,7 @@ void vela_text_render(struct vela_text *text, const char *utf8, double pixel_siz
     int descender = 0;
     line_metrics(text, &ascender, &descender);
     layout->ascender = ascender;
-    layout->line_width = vela_max(1, clamp_int(ceil_div(width, 64)));
+    layout->line_width = vela_max(1, vela_saturate_int(ceil_div(width, 64)));
     layout->line_height = vela_max(1, ascender - descender);
 
     unsigned count = keep + ellipsis.count;
@@ -391,13 +386,13 @@ void vela_text_render(struct vela_text *text, const char *utf8, double pixel_siz
     int reach = (int)ceil(pixel_size) + 1;
     int left = 0;
     int top = 0;
-    int right = vela_max(1, clamp_int(ceil_div(width, 64) + 1)); // the old image's width
+    int right = vela_max(1, vela_saturate_int(ceil_div(width, 64) + 1)); // the old image's width
     int bottom = layout->line_height;
     for (unsigned i = 0; i < drawn; ++i) {
         left = vela_min(left, glyphs[i].x);
         top = vela_min(top, glyphs[i].y);
-        right = vela_max(right, clamp_int((int64_t)glyphs[i].x + glyphs[i].width));
-        bottom = vela_max(bottom, clamp_int((int64_t)glyphs[i].y + glyphs[i].rows));
+        right = vela_max(right, vela_saturate_int((int64_t)glyphs[i].x + glyphs[i].width));
+        bottom = vela_max(bottom, vela_saturate_int((int64_t)glyphs[i].y + glyphs[i].rows));
     }
     left = vela_max(left, -reach);
     top = vela_max(top, -reach);

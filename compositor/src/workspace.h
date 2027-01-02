@@ -20,6 +20,7 @@
 // Desktops and their names are remembered in ~/.config/vela/desktop.conf.
 
 #include "motion.h"
+#include "util.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -43,9 +44,7 @@ struct vela_workspaces {
     int count;
     int capacity;
     int current;
-    char **sticky_apps; // their windows are on all desktops
-    int sticky_count;
-    int sticky_capacity;
+    struct vela_strings sticky_apps; // their windows are on all desktops
     uint64_t next_map_serial;
     // desktop.conf exists but could not be read whole: it is never rewritten
     // from what this session holds, which would drop the rest of it.

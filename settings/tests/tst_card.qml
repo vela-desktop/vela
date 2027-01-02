@@ -12,16 +12,19 @@ import "../qml"
 // card that only holds controls is neither.
 Item {
     id: root
+    property var pages: ({ colors: { title: "Colors", icon: "preferences-desktop-color" } })
+    property string visited
+    function navigate(id) { visited = id }
+
     width: 700
     height: 400
 
     Column {
         width: parent.width
         spacing: 8
-        LinkCard {
+        PageLink {
             id: link
-            icon: "preferences-desktop-color"
-            title: "Colors"
+            destination: "colors"
             description: "Accent color, light or dark mode"
         }
         Card {
@@ -105,6 +108,20 @@ Item {
 
         function init() {
             clicks.clear()
+        }
+
+        function test_link_follows_the_catalog() {
+            const saved = root.pages
+            try {
+                root.pages = { colors: { title: "New title", icon: "preferences-desktop-color" } }
+                compare(button(link).Accessible.name, "New title")
+                compare(link.icon, root.pages.colors.icon)
+                root.visited = ""
+                mouseClick(link)
+                compare(root.visited, "colors")
+            } finally {
+                root.pages = saved
+            }
         }
 
         function cleanup() {

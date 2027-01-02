@@ -96,25 +96,12 @@ target_link_libraries(vela-themefile PUBLIC Qt6::Gui PRIVATE vela-theme-tokens)
 
 # The blur (ext-background-effect-v1), as in the shell.
 set(CONTROLS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${CONTROLS_GENERATED_DIR})
-set(xml ${CONTROLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml)
-add_custom_command(
-    OUTPUT ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-           ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c
-    COMMAND ${WAYLAND_SCANNER} client-header ${xml} ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code ${xml} ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c
-    DEPENDS ${xml}
-    COMMENT "Generating the ext-background-effect-v1 client")
-
-set(discovery_xml ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/vela-surface-discovery-v1.xml)
-set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
-add_custom_command(
-    OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
-    COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_protocol}-client-protocol.h
-    COMMAND ${WAYLAND_SCANNER} private-code ${discovery_xml} ${discovery_protocol}-protocol.c
-    DEPENDS ${discovery_xml})
+vela_client_sources(BACKGROUND_EFFECT_SOURCES ${WAYLAND_SCANNER} ${CONTROLS_GENERATED_DIR}
+    ${CONTROLS_WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml)
+vela_client_sources(DISCOVERY_SOURCES ${WAYLAND_SCANNER} ${CONTROLS_GENERATED_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/../protocols/vela-surface-discovery-v1.xml)
 add_library(vela-surface-discovery STATIC src/surfacewatch.cpp src/surfacewatch.h
-    ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c)
+    ${DISCOVERY_SOURCES})
 target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
 target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
@@ -132,7 +119,10 @@ target_link_libraries(vela-touchscreen PUBLIC Qt6::Gui PRIVATE Qt6::WaylandClien
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
+    controls/ServiceMenu.qml
     controls/Theme.qml
+    controls/BodyText.qml
+    controls/CaptionText.qml
     controls/AppWindow.qml
     controls/PageLayout.qml
     controls/PageMessage.qml
@@ -185,7 +175,7 @@ foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
-set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(controls/Theme.qml controls/ServiceMenu.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(controls/MenuPanel.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
@@ -220,8 +210,7 @@ qt_add_qml_module(vela-controls
         src/wheelscroller.h
         src/windowrecovery.cpp
         src/waylandpresence.h
-        ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
-        ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
+        ${BACKGROUND_EFFECT_SOURCES})
 
 target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../compositor/src)
@@ -309,17 +298,13 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME controls-windows COMMAND vela-windows-test engines badRoot ISOLATE_XDG)
 
     # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
-    qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp)
-    target_include_directories(vela-navigation-buttons-test PRIVATE src)
-    target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-navigation-buttons-test PRIVATE vela-navigation-buttons Qt6::Test)
-    vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
+    vela_qt_unit(vela-navigation-buttons-test navigation-buttons
+        SOURCES tests/navigation_buttons_test.cpp INCLUDES src
+        LIBRARIES vela-navigation-buttons OPTIONS TIMEOUT 30)
 
     # The wheel as Qt sends it on Wayland (wheelscroller.cpp).
-    qt_add_executable(vela-wheelscroller-test tests/wheelscroller_test.cpp)
-    target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
-    vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
+    vela_qt_unit(vela-wheelscroller-test wheelscroller SOURCES tests/wheelscroller_test.cpp
+        LIBRARIES vela-controls vela-controlsplugin OPTIONS TIMEOUT 30)
 
     qt_add_executable(vela-quickitems-test tests/quickitems_test.cpp)
     target_include_directories(vela-quickitems-test PRIVATE src)
@@ -328,10 +313,7 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME quickitems COMMAND vela-quickitems-test ISOLATE_XDG)
 
     # vela-color against Material Color Utilities' own results.
-    qt_add_executable(vela-color-test tests/color_test.cpp)
-    target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)
-    vela_add_qt_test(NAME color COMMAND vela-color-test TIMEOUT 60)
+    vela_qt_unit(vela-color-test color SOURCES tests/color_test.cpp LIBRARIES vela-color OPTIONS TIMEOUT 60)
 
     # Settings' pages shared with Start's search, against Settings' files.
     qt_add_executable(vela-settingscatalog-test tests/settingscatalog.cpp)
@@ -349,11 +331,8 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
     # The automatic suspend inhibitor, against a fake logind.
-    qt_add_executable(vela-keepawake-test tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h)
-    target_include_directories(vela-keepawake-test PRIVATE src)
-    target_compile_options(vela-keepawake-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keepawake-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Test)
-    vela_add_qt_test(NAME keepawake COMMAND vela-keepawake-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
+    vela_qt_unit(vela-keepawake-test keepawake SOURCES tests/keepawake_test.cpp tests/fakeinhibitors.h src/keepawake.h
+        INCLUDES src LIBRARIES Qt6::DBus Qt6::Gui OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 60)
 
     qt_add_executable(vela-dbuscall-test tests/dbuscall_test.cpp dbuscall.h)
     target_include_directories(vela-dbuscall-test PRIVATE .)

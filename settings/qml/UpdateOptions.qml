@@ -80,7 +80,7 @@ CardGroup {
 
     Card {
         icon: "vcs-branch"
-        title: qsTr("Update channel")
+        title: qsTranslate("SettingsCatalog", "Update channel")
         description: options.channel === "beta" ? qsTr("Tested, signed releases")
             : options.channel === "experimental" ? qsTr("The latest development version, as it's made") : ""
         trailing: Choice {
@@ -89,7 +89,7 @@ CardGroup {
             model: [qsTr("Beta"), qsTr("Experimental")]
             currentIndex: options.channelIndex
             usable: !Updates.busy
-            Accessible.name: qsTr("Update channel")
+            Accessible.name: qsTranslate("SettingsCatalog", "Update channel")
             onChosen: index => {
                 const chosen = index === 0 ? "beta" : "experimental"
                 if (chosen !== options.channel) {
@@ -117,10 +117,8 @@ CardGroup {
             visible: options.advancedOpen
             width: parent.width
             spacing: 6
-            Text {
+            BodyText {
                 text: qsTr("Source: a repository URL or a folder")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
             }
             TextBox {
                 id: sourceField
@@ -129,11 +127,9 @@ CardGroup {
                 placeholderText: Updates.source
                 Accessible.name: qsTr("Source")
             }
-            Text {
+            BodyText {
                 topPadding: 6
                 text: qsTr("Branch or commit")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
             }
             TextBox {
                 id: revisionField
@@ -187,15 +183,13 @@ CardGroup {
             }
         }
         onVisibleChanged: if (!visible) options.resetChannel()
-        Text {
+        BodyText {
             width: parent.width
             text: (channelDialog.channel === "beta"
                 ? qsTr("Beta installs tested, signed releases. The vela-git package is replaced by vela, and Vela may go back to an older version than the one you have.")
                 : qsTr("Experimental installs the latest development version, downloaded or built on this PC. It changes often and may be less stable. The vela package is replaced by vela-git."))
                 + "\n\n" + qsTr("The update runs in a terminal, where your password is asked for.")
             textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

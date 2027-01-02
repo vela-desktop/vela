@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import Vela.Test
 import "../qml"
+import "../../common/tests/items.js" as Items
 
 // Colors' accent color (AccentCard.qml) against the theme in use: its own
 // accent for both modes or for one, Vela's and the apps' modes, and what the
@@ -38,18 +39,7 @@ Item {
             return findChild(card, "accentInUse")
         }
         function themesButton() {
-            const found = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    const child = item.children[i]
-                    if (child.text === "Themes" && child.clicked !== undefined) {
-                        found.push(child)
-                    }
-                    walk(child)
-                }
-            }
-            walk(card)
-            return found[0]
+            return Items.descendants(card, child => child.text === "Themes" && child.clicked !== undefined)[0]
         }
         // As a theme file would: its tokens, then themesRevision.
         function themeTokens(tokens) {
@@ -316,17 +306,7 @@ Item {
 
         function test_choosing_a_color() {
             // The grid's third swatch is #ff8c00.
-            const swatches = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    const child = item.children[i]
-                    if (child.modelData === "#ff8c00") {
-                        swatches.push(child)
-                    }
-                    walk(child)
-                }
-            }
-            walk(grid())
+            const swatches = Items.descendants(grid(), child => child.modelData === "#ff8c00")
             compare(swatches.length, 1)
             mouseClick(swatches[0])
             compare(Prefs.accent, Qt.color("#ff8c00"))

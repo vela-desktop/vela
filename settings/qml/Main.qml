@@ -307,13 +307,11 @@ AppWindow {
                             size: 16
                             source: Theme.fileIcons + encodeURIComponent(root.pages[result.modelData.page].icon)
                         }
-                        Text {
+                        BodyText {
                             x: 38
                             width: parent.width - 46
                             anchors.verticalCenter: parent.verticalCenter
                             text: result.modelData.text
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
                         MouseArea {

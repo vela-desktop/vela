@@ -41,16 +41,14 @@ Page {
                 font.pixelSize: Theme.fontSubtitle
                 font.weight: Font.DemiBold
             }
-            Text {
+            BodyText {
                 text: About.model
                 visible: text !== ""
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
-            Text {
+            BodyText {
                 text: qsTr("Rename")
                 color: Theme.accentFill
-                font.pixelSize: Theme.fontBody
                 topPadding: 4
                 MouseArea {
                     anchors.fill: parent
@@ -63,41 +61,33 @@ Page {
 
     CardGroup {
         title: qsTr("Recommended settings")
-        LinkCard {
-            icon: "preferences-desktop-wallpaper"
-            title: qsTr("Background")
+        PageLink {
+            destination: "background"
             description: qsTr("Pictures, colors and photos for your desktop")
-            onClicked: root.navigate("background")
         }
-        LinkCard {
-            icon: "preferences-desktop-color"
-            title: qsTr("Colors")
+        PageLink {
+            destination: "colors"
             description: qsTr("Accent color, light or dark mode for apps")
-            onClicked: root.navigate("colors")
         }
-        LinkCard {
-            icon: "video-display"
-            title: qsTr("Display")
+        PageLink {
+            destination: "display"
             description: qsTr("Resolution, scale, refresh rate")
-            onClicked: root.navigate("display")
         }
     }
 
     CardGroup {
         title: qsTr("Bluetooth devices")
         visible: Bluetooth.available || Bluetooth.platformBlocked
-        Card {
+        SwitchCard {
             icon: "preferences-system-bluetooth"
-            title: qsTr("Bluetooth")
+            title: qsTranslate("SettingsCatalog", "Bluetooth")
             // BlueZ's own Discoverable (docs/bluetooth.md §6.6, rule 2).
             description: !Bluetooth.powered ? qsTr("Off")
                 : Bluetooth.adapter.discoverable ? qsTr("Discoverable as \"%1\"").arg(Bluetooth.adapter.name)
                 : qsTr("On")
-            trailing: Switch {
-                checked: Bluetooth.powered
-                usable: Bluetooth.active
-                onToggled: Bluetooth.setPowered(checked)
-            }
+            checked: Bluetooth.powered
+            usable: Bluetooth.active
+            onToggled: Bluetooth.setPowered(checked)
         }
         LinkCard {
             icon: "list-add"

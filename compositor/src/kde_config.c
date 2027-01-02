@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "kde_config.h"
+#include "buffer.h"
 
 #include "alloc/alloc.h"
 #include "config.h"
@@ -42,37 +43,33 @@ static void clean_path(char *path)
     *out = '\0';
 }
 
-static void push(char ***files, int *count, int *capacity, char *path)
+// Read aliased files only once, where they count most.
+static void push(struct vela_strings *files, char *path)
 {
     clean_path(path);
-    // A directory listed twice (kdedefaults already in XDG_CONFIG_DIRS, as
-    // Plasma's session sets it), however it is spelled, is read once, where
-    // it counts most.
-    for (int i = 0; i < *count; ++i) {
-        if (strcmp((*files)[i], path) == 0) {
-            free(path);
-            return;
-        }
+    if (vela_strings_contains(files, path)) {
+        free(path);
+    } else {
+        vela_strings_take(files, path);
     }
-    *files = vela_grow(*files, capacity, *count + 1, sizeof(**files));
-    (*files)[(*count)++] = path;
 }
 
-int vela_kde_config_files(
-    char ***files, const char *name, const char *config_home, const char *home, const char *config_dirs)
+static char *config_base(const char *config_home, const char *home)
 {
-    *files = NULL;
-    int count = 0;
-    int capacity = 0;
-    char *base = NULL;
     if (config_home && *config_home == '/') {
-        base = vela_strdup(config_home);
-    } else if (home && *home == '/') {
-        base = vela_asprintf("%s/.config", home);
+        return vela_strdup(config_home);
     }
+    return home && *home == '/' ? vela_asprintf("%s/.config", home) : NULL;
+}
+
+struct vela_strings vela_kde_config_files(
+    const char *name, const char *config_home, const char *home, const char *config_dirs)
+{
+    struct vela_strings files = { 0 };
+    char *base = config_base(config_home, home);
     if (base) {
-        push(files, &count, &capacity, vela_asprintf("%s/%s", base, name));
-        push(files, &count, &capacity, vela_asprintf("%s/kdedefaults/%s", base, name));
+        push(&files, vela_asprintf("%s/%s", base, name));
+        push(&files, vela_asprintf("%s/kdedefaults/%s", base, name));
         free(base);
     }
     // As QStandardPaths reads XDG_CONFIG_DIRS: /etc/xdg when it names no
@@ -82,34 +79,38 @@ int vela_kde_config_files(
     char *rest = dirs;
     for (const char *dir; (dir = strsep(&rest, ":"));) {
         if (dir[0] == '/') {
-            push(files, &count, &capacity, vela_asprintf("%s/%s", dir, name));
+            push(&files, vela_asprintf("%s/%s", dir, name));
             system = true;
         }
     }
     free(dirs);
     if (!system) {
-        push(files, &count, &capacity, vela_asprintf("/etc/xdg/%s", name));
+        push(&files, vela_asprintf("/etc/xdg/%s", name));
     }
-    return count;
+    return files;
+}
+
+struct vela_strings vela_kde_session_files(const char *name)
+{
+    return vela_kde_config_files(name, getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
 }
 
 char *vela_kde_session_config_dirs(const char *config_home, const char *home, const char *current)
 {
-    char *defaults = NULL;
-    if (config_home && *config_home == '/') {
-        defaults = vela_asprintf("%s/kdedefaults", config_home);
-    } else if (home && *home == '/') {
-        defaults = vela_asprintf("%s/.config/kdedefaults", home);
-    } else {
+    char *base = config_base(config_home, home);
+    if (!base) {
         return NULL;
     }
+    char *defaults = vela_asprintf("%s/kdedefaults", base);
+    free(base);
     clean_path(defaults);
     // The absolute directories of `current` (the others count for nothing,
     // as in the readers), kdedefaults moved first; /etc/xdg when there is
     // no other, as the readers' fallback.
     char *copy = vela_strdup(current ? current : "");
     char *rest = copy;
-    char *value = vela_strdup(defaults);
+    struct vela_buffer value = { 0 };
+    vela_buffer_append(&value, defaults);
     bool first = true;
     bool already_first = false;
     bool others = false;
@@ -124,26 +125,23 @@ char *vela_kde_session_config_dirs(const char *config_home, const char *home, co
         if (same) {
             already_first = already_first || first;
         } else {
-            char *longer = vela_asprintf("%s:%s", value, dir);
-            free(value);
-            value = longer;
+            vela_buffer_append(&value, ":");
+            vela_buffer_append(&value, dir);
             others = true;
         }
         first = false;
     }
     free(copy);
     if (!others) {
-        char *longer = vela_asprintf("%s:/etc/xdg", value);
-        free(value);
-        value = longer;
+        vela_buffer_append(&value, ":/etc/xdg");
     }
     free(defaults);
     // Already first, before a directory of the system: as it is.
     if (already_first && others) {
-        free(value);
+        vela_buffer_finish(&value);
         return NULL;
     }
-    return value;
+    return value.data;
 }
 
 bool vela_kde_platform_theme_in(const char *plugin_path, const char *const *dirs)
@@ -184,14 +182,6 @@ bool vela_kde_platform_theme_installed(const char *plugin_path)
         NULL,
     };
     return vela_kde_platform_theme_in(plugin_path, dirs);
-}
-
-void vela_kde_files_free(char **files, int count)
-{
-    for (int i = 0; i < count; ++i) {
-        free(files[i]);
-    }
-    free(files);
 }
 
 static char *trim(char *text)
@@ -236,20 +226,6 @@ static bool flags_of(const char *rest, struct kde_flags *flags)
     return true;
 }
 
-static int hex_digit(char c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
-}
-
 void vela_kde_unescape(char *value)
 {
     char *out = value;
@@ -269,10 +245,10 @@ void vela_kde_unescape(char *value)
             *out++ = '\r';
         } else if (next == '\\' || next == ';' || next == ',') {
             *out++ = next;
-        } else if (next == 'x' && hex_digit(in[1]) >= 0 && hex_digit(in[2]) >= 0) {
+        } else if (next == 'x' && vela_hex_digit(in[1]) >= 0 && vela_hex_digit(in[2]) >= 0) {
             // A byte: a character of more than one is several \xNN, as
             // KConfig writes them, and reads back as UTF-8.
-            *out++ = (char)(hex_digit(in[1]) * 16 + hex_digit(in[2]));
+            *out++ = (char)(vela_hex_digit(in[1]) * 16 + vela_hex_digit(in[2]));
             in += 2;
         } else {
             *out++ = '\\'; // unknown: kept, as KConfig keeps it
@@ -286,9 +262,13 @@ void vela_kde_unescape(char *value)
 // locked[k] for the keys whose group or line is immutable here: an
 // immutable entry also keeps its value over the same key later in the file
 // (marked[k]), as in KConfig. false on a read error.
-static bool read_one(FILE *file, const char *group, const char *const *keys, char (*values)[256], bool *locked,
+static bool read_one(const char *path, const char *group, const char *const *keys, char (*values)[256], bool *locked,
     bool *marked, int key_count, bool *file_locked)
 {
+    struct vela_reader reader = vela_reader_open(path);
+    if (!reader.file) {
+        return true; // as in KConfig, skip files that cannot be opened
+    }
     bool in_group = false;
     bool section_locked = false; // this "[group][$i]" section
     bool group_locked = false; // any of them
@@ -296,13 +276,9 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
     for (int k = 0; k < key_count; ++k) {
         marked[k] = false;
     }
-    char *raw = NULL;
-    size_t capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &raw, &capacity, &n)) > 0) {
+    while (vela_reader_next(&reader)) {
         struct kde_flags flags = { 0 };
-        char *line = trim(raw);
+        char *line = trim(reader.line);
         if (!*line || *line == '#') {
             continue;
         }
@@ -369,8 +345,7 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
             }
         }
     }
-    free(raw);
-    if (status < 0) {
+    if (!vela_reader_finish(&reader)) {
         return false;
     }
     for (int k = 0; k < key_count; ++k) {
@@ -397,13 +372,7 @@ bool vela_kde_read_files(
     // From the least important up: each overrides what is below, but what
     // below is immutable.
     for (int i = count - 1; i >= 0 && ok && !file_locked; --i) {
-        bool missing = false;
-        FILE *file = vela_config_open(files[i], &missing);
-        if (!file) {
-            continue;
-        }
-        ok = read_one(file, group, keys, values, locked, marked, key_count, &file_locked);
-        fclose(file);
+        ok = read_one(files[i], group, keys, values, locked, marked, key_count, &file_locked);
     }
     free(marked);
     free(locked);
@@ -417,10 +386,8 @@ bool vela_kde_read_files(
 
 bool vela_kde_read(const char *name, const char *group, const char *const *keys, char (*values)[256], int key_count)
 {
-    char **files = NULL;
-    const int count =
-        vela_kde_config_files(&files, name, getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
-    const bool ok = vela_kde_read_files((const char *const *)files, count, group, keys, values, key_count);
-    vela_kde_files_free(files, count);
+    struct vela_strings files = vela_kde_session_files(name);
+    bool ok = vela_kde_read_files((const char *const *)files.items, files.count, group, keys, values, key_count);
+    vela_strings_free(&files);
     return ok;
 }

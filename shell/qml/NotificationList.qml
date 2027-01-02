@@ -113,34 +113,28 @@ ListView {
                 Item {
                     width: parent.width
                     height: summaryText.height
-                    Text {
+                    BodyText {
                         id: summaryText
                         objectName: "notificationSummary"
                         width: parent.width - timeText.width - 30
                         text: item.summary
                         textFormat: Text.PlainText // the spec's summary has no markup
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         font.weight: item.expressive ? Theme.weightEmphasis : Font.DemiBold
                         elide: Text.ElideRight
                     }
-                    Text {
+                    CaptionText {
                         id: timeText
                         objectName: "notificationTime"
                         anchors.right: parent.right
                         anchors.rightMargin: 24
                         text: Qt.formatTime(item.time, list.timeFormat)
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                     }
                 }
-                Text {
+                CaptionText {
                     visible: item.body !== ""
                     width: parent.width
                     text: item.body
                     textFormat: Text.StyledText
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption
                     wrapMode: Text.Wrap
                     maximumLineCount: 4
                     elide: Text.ElideRight
@@ -170,11 +164,10 @@ ListView {
         }
     }
 
-    Text {
+    BodyText {
         anchors.centerIn: parent
         visible: list.count === 0
         text: qsTr("No new notifications")
         color: Theme.textSecondary
-        font.pixelSize: Theme.fontBody
     }
 }

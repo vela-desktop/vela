@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include "startletters.h"
+
+#include <QSettings>
 #include <QString>
 #include <QStringList>
 
@@ -22,6 +25,24 @@ inline const QStringList& shortcutIds()
 inline QStringList defaultShortcuts()
 {
     return { QStringLiteral("settings"), QStringLiteral("files") };
+}
+
+// Keep the fixed order, ignoring unknown and duplicate entries in the file.
+inline QStringList chosen(QStringList ids, const QStringList& saved)
+{
+    ids.removeIf([&saved](const QString& id) { return !saved.contains(id); });
+    return ids;
+}
+
+inline QStringList shortcuts(const QSettings& settings)
+{
+    return chosen(shortcutIds(), settings.value(QStringLiteral("start/shortcuts"), defaultShortcuts()).toStringList());
+}
+
+inline QStringList letterFilter(const QSettings& settings)
+{
+    return chosen(
+        letterFilterIds(), settings.value(QStringLiteral("start/letterFilter"), defaultLetterFilter()).toStringList());
 }
 
 } // namespace vela::start

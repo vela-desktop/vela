@@ -171,7 +171,7 @@ Item {
         source: name === "" ? "" : !tile.checked ? Theme.icons + encodeURIComponent(name)
             : "image://icon/v" + Theme.iconRevision + "/t" + ("" + tile.content).substring(1, 7) + "/" + encodeURIComponent(name)
     }
-    Text {
+    BodyText {
         objectName: "tileLabel"
         x: 16 + 20 + 8
         anchors.verticalCenter: parent.verticalCenter
@@ -179,7 +179,6 @@ Item {
         text: tile.label
         color: tile.content
         Behavior on color { ColorFade {} }
-        font.pixelSize: Theme.fontBody
         font.weight: Font.Medium
         elide: Text.ElideRight
     }

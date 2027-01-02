@@ -9,7 +9,6 @@
 #include "privatehome.h"
 
 #include <QAbstractItemModelTester>
-#include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -189,14 +188,7 @@ private slots:
 
 int main(int argc, char** argv)
 {
-    if (!isolate()) {
-        return 1;
-    }
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
-    NotificationStackTest test;
-    return QTest::qExec(&test, argc, argv);
+    return runShellTest<NotificationStackTest>(argc, argv);
 }
 
 #include "notification_stack.moc"

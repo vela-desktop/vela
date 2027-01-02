@@ -27,6 +27,7 @@
 #define VELA_TEST_CUSTOM_PUSH_CONSTANTS
 #define VELA_TEST_CUSTOM_QUERY_RESULTS
 #include "vulkan_stubs.h"
+#include "test_dmabuf.h"
 
 // upload_test.c counts destructions; nothing here looks at them.
 VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
@@ -309,52 +310,6 @@ bool wlr_drm_syncobj_timeline_import_sync_file(struct wlr_drm_syncobj_timeline *
     return true;
 }
 
-// ---------------------------------------------------- dmabuf buffers --
-
-// A buffer that says it is a dmabuf; its descriptor is a memfd, on which the
-// implicit-sync ioctls fail as for a buffer without fences.
-struct fake_buffer {
-    struct wlr_buffer base;
-    int fd;
-};
-
-static void fake_buffer_destroy(struct wlr_buffer *buffer)
-{
-    struct fake_buffer *fake = wl_container_of(buffer, fake, base);
-    close(fake->fd);
-    free(fake);
-}
-
-static bool fake_buffer_dmabuf(struct wlr_buffer *buffer, struct wlr_dmabuf_attributes *attributes)
-{
-    struct fake_buffer *fake = wl_container_of(buffer, fake, base);
-    *attributes = (struct wlr_dmabuf_attributes) {
-        .width = buffer->width,
-        .height = buffer->height,
-        .format = DRM_FORMAT_ARGB8888,
-        .modifier = DRM_FORMAT_MOD_LINEAR,
-        .n_planes = 1,
-        .fd = { fake->fd },
-        .stride = { (uint32_t)buffer->width * 4 },
-    };
-    return true;
-}
-
-static const struct wlr_buffer_impl fake_buffer_impl = {
-    .destroy = fake_buffer_destroy,
-    .get_dmabuf = fake_buffer_dmabuf,
-};
-
-static struct wlr_buffer *new_buffer(int width, int height)
-{
-    struct fake_buffer *fake = calloc(1, sizeof(*fake));
-    assert(fake);
-    wlr_buffer_init(&fake->base, &fake_buffer_impl, width, height);
-    fake->fd = memfd_create("vela-frame-path-test", MFD_CLOEXEC);
-    assert(fake->fd >= 0);
-    return wlr_buffer_lock(&fake->base); // the test's own lock
-}
-
 // ------------------------------------------------------------ fixture --
 
 struct fixture {
@@ -383,8 +338,8 @@ static void fixture_init(struct fixture *f)
     wl_list_init(&r->textures);
     wl_list_init(&r->uploads);
     f->renderer = r;
-    f->output = new_buffer(1920, 1080);
-    f->capture = new_buffer(640, 480);
+    f->output = new_target(1920, 1080);
+    f->capture = new_target(640, 480);
     const struct vela_pixel_format *format = vela_pixel_format_from_drm(DRM_FORMAT_ARGB8888);
     f->shm = new_texture(r, format, 400, 300);
     f->shm->image = HANDLE(VkImage);

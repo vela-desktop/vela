@@ -120,7 +120,7 @@ int fclose(FILE *file)
 }
 
 // True (with errno set) when this read of `file` must fail.
-static int injected(FILE *file)
+static int injected(FILE *file, char **line, size_t *capacity)
 {
     for (int i = 0; i < TRACKED; ++i) {
         if (tracked[i].file != file) {
@@ -132,6 +132,17 @@ static int injected(FILE *file)
         }
         fprintf(stderr, "getline-fail: injected %s on line %ld\n",
             tracked[i].error == ENOMEM ? "ENOMEM" : "EIO", tracked[i].lines);
+        // A long line may grow the buffer before an I/O failure. Allocate
+        // before freeing to guarantee that the old address no longer works.
+        if (tracked[i].error == EIO && *line) {
+            size_t grown = *capacity + 1;
+            if (!grown) abort();
+            char *replacement = malloc(grown);
+            if (!replacement) abort();
+            free(*line);
+            *line = replacement;
+            *capacity = grown;
+        }
         errno = tracked[i].error;
         return 1;
     }
@@ -148,7 +159,7 @@ ssize_t __getdelim(char **line, size_t *capacity, int delimiter, FILE *file)
     if (!real) {
         real = (delim_fn)next("__getdelim");
     }
-    return injected(file) ? -1 : real(line, capacity, delimiter, file);
+    return injected(file, line, capacity) ? -1 : real(line, capacity, delimiter, file);
 }
 
 ssize_t getdelim(char **line, size_t *capacity, int delimiter, FILE *file)
@@ -157,7 +168,7 @@ ssize_t getdelim(char **line, size_t *capacity, int delimiter, FILE *file)
     if (!real) {
         real = (delim_fn)next("getdelim");
     }
-    return injected(file) ? -1 : real(line, capacity, delimiter, file);
+    return injected(file, line, capacity) ? -1 : real(line, capacity, delimiter, file);
 }
 
 ssize_t getline(char **line, size_t *capacity, FILE *file)
@@ -166,5 +177,5 @@ ssize_t getline(char **line, size_t *capacity, FILE *file)
     if (!real) {
         real = (delim_fn)next("__getdelim");
     }
-    return injected(file) ? -1 : real(line, capacity, '\n', file);
+    return injected(file, line, capacity) ? -1 : real(line, capacity, '\n', file);
 }

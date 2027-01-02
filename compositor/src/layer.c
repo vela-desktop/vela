@@ -276,17 +276,6 @@ void vela_layers_init(struct vela_server *server)
 
 // ------------------------------------------------------------------ layout --
 
-static int clamp_i32(int64_t value)
-{
-    if (value < INT_MIN) {
-        return INT_MIN;
-    }
-    if (value > INT_MAX) {
-        return INT_MAX;
-    }
-    return (int)value;
-}
-
 // The space an "exclusive" surface (the taskbar) takes from the usable area.
 static void apply_exclusive_zone(const struct wlr_layer_surface_v1_state *state, enum wlr_edges edge,
     struct wlr_box *usable)
@@ -314,10 +303,10 @@ static void apply_exclusive_zone(const struct wlr_layer_surface_v1_state *state,
     }
     case WLR_EDGE_RIGHT: w -= zone + (int64_t)state->margin.right; break;
     }
-    usable->x = clamp_i32(x);
-    usable->y = clamp_i32(y);
-    usable->width = clamp_i32(w < 0 ? 0 : w);
-    usable->height = clamp_i32(h < 0 ? 0 : h);
+    usable->x = vela_saturate_int(x);
+    usable->y = vela_saturate_int(y);
+    usable->width = vela_saturate_int(w < 0 ? 0 : w);
+    usable->height = vela_saturate_int(h < 0 ? 0 : h);
 }
 
 // Like wlroots' wlr_scene_layer_surface_v1_configure: size and position from
@@ -370,7 +359,7 @@ static void configure(struct vela_layer_surface *layer, const struct wlr_box *fu
 
     int64_t cfg_w = bw < 0 ? 0 : (bw > INT_MAX ? INT_MAX : bw);
     int64_t cfg_h = bh < 0 ? 0 : (bh > INT_MAX ? INT_MAX : bh);
-    vela_node_set_position(&layer->tree->node, clamp_i32(bx), clamp_i32(by));
+    vela_node_set_position(&layer->tree->node, vela_saturate_int(bx), vela_saturate_int(by));
     wlr_layer_surface_v1_configure(wlr, (uint32_t)cfg_w, (uint32_t)cfg_h);
     if (wlr->surface->mapped && state->exclusive_zone > 0) {
         apply_exclusive_zone(state, wlr_layer_surface_v1_get_exclusive_edge(wlr), usable);

@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtTest
+import Vela.Controls
 import "qrc:/qt/qml/Vela/Controls/menufilter.js" as MenuFilter
 
 // The entries a menu shows once the user hid some (menufilter.js): hidden
@@ -12,6 +13,21 @@ TestCase {
 
     function texts(entries) {
         return entries.map(e => e.separator ? "|" : e.header !== undefined ? "#" + e.header : e.text)
+    }
+
+    function test_service_group_keeps_the_original_action_and_paths() {
+        let called
+        const services = {
+            actionsFor: () => [{ id: 1, text: "One", submenu: "constructor" }, { id: 2, text: "Two" },
+                               { id: 3, text: "Three", submenu: "constructor" }],
+            run: (id, paths) => { called = [id, ...paths] }
+        }
+        const entries = ServiceMenu.entries(services, ["first"])
+        compare(texts(entries), ["constructor", "Two"])
+        compare(texts(entries[0].children), ["One", "Three"])
+        ServiceMenu.entries(services, ["second"])
+        entries[0].children[1].action()
+        compare(called, [3, "first"])
     }
 
     function test_nothing_hidden_keeps_everything() {

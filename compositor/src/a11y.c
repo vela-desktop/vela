@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "a11y.h"
+#include "listen.h"
 
 #include "alloc/alloc.h"
 #include "color.h"
@@ -260,9 +261,7 @@ void vela_a11y_destroy(struct vela_a11y *a11y)
     if (!a11y) {
         return;
     }
-    if (a11y->timer) {
-        wl_event_source_remove(a11y->timer);
-    }
+    vela_remove_source(&a11y->timer);
     free(a11y);
 }
 

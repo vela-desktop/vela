@@ -33,20 +33,12 @@ enum vela_command_line_status {
 // Replaces the terminating '\n' with '\0' in place.
 enum vela_command_line_status vela_command_next_line(char *buffer, size_t length, size_t *used, const char **line_out);
 
-// Parse "#rrggbb" as an opaque sRGB color in [0, 1].
-bool vela_command_parse_color(const char *text, struct vela_command_color *color);
-
-// Parse a decimal integer within [INT_MIN, INT_MAX] with no trailing garbage.
-bool vela_command_parse_int(const char *text, int *out);
-
 // Parse "on", "off" or "toggle" (anything else resolves to OFF, matching command.c).
 enum vela_command_toggle {
     VELA_COMMAND_TOGGLE_OFF,
     VELA_COMMAND_TOGGLE_ON,
     VELA_COMMAND_TOGGLE_FLIP,
 };
-
-enum vela_command_toggle vela_command_parse_toggle(const char *text);
 
 // Parse "on", "off", "toggle", or "on <minutes>" (0 < minutes <= VELA_COMMAND_CAFFEINE_MAX_MINUTES).
 enum vela_caffeine_action {
@@ -62,15 +54,11 @@ struct vela_caffeine_request {
     double minutes;
 };
 
-bool vela_command_parse_caffeine(const char *arg, struct vela_caffeine_request *out);
-
 // mica <#active> <#inactive>
 struct vela_mica_args {
     struct vela_command_color active;
     struct vela_command_color inactive;
 };
-
-bool vela_command_parse_mica(const char *arguments, struct vela_mica_args *out);
 
 // theme <shell> <apps> [<accent>]
 struct vela_theme_args {
@@ -80,8 +68,6 @@ struct vela_theme_args {
     struct vela_command_color accent;
 };
 
-bool vela_command_parse_theme(const char *arguments, struct vela_theme_args *out);
-
 // blur-look <scope> <saturation> <strength> <tint> <glass>
 struct vela_blur_look_args {
     char scope[48];
@@ -90,8 +76,6 @@ struct vela_blur_look_args {
     float tint;
     bool glass;
 };
-
-bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_args *out);
 
 // workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>.
 // <n> accepts an index or @id. Relative moves use move @id left|right.
@@ -115,15 +99,11 @@ struct vela_workspace_args {
     const char *name; // points into the input line for VELA_WORKSPACE_RENAME
 };
 
-bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_args *out);
-
 // brightness <output> <value>
 struct vela_brightness_args {
     char output[64];
     double value;
 };
-
-bool vela_command_parse_brightness(const char *arguments, struct vela_brightness_args *out);
 
 // window <id|active> <action>
 enum vela_window_action_kind {
@@ -161,8 +141,6 @@ struct vela_window_action_args {
     uint64_t workspace_id;
 };
 
-bool vela_command_parse_window_action(const char *action, struct vela_window_action_args *out);
-
 struct vela_window_args {
     const char *id; // points into the input line
     size_t id_length;
@@ -170,8 +148,6 @@ struct vela_window_args {
     const char *action; // points into the input line
     struct vela_window_action_args parsed_action; // kind UNKNOWN: nothing to do
 };
-
-bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
 
 // test-touch and test-pen (docs/touch.md §10): touch and pen devices for the
 // functional tests, refused outside headless test sessions.

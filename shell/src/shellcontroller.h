@@ -112,8 +112,8 @@ public:
     Q_INVOKABLE bool windowAction(const QString& window, const QString& action);
     // Signs out: asks the compositor to close (apps close with it). Doesn't
     // shut down or restart the computer.
-    Q_INVOKABLE void logout();
-    Q_INVOKABLE void lock(); // Win+L from the shell
+    Q_INVOKABLE void logout() { sendToCompositor("logout"); }
+    Q_INVOKABLE void lock() { sendToCompositor("lock"); } // Win+L from the shell
     // The wallpaper's average color (the Mica tint, docs/renderer.md §9.4),
     // also left in the cache for Vela's apps; invalid if it can't be read.
     QColor wallpaperTint(const QString& wallpaper) const;

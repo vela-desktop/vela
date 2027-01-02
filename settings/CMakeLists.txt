@@ -16,32 +16,17 @@ pkg_check_modules(XKBREGISTRY REQUIRED IMPORTED_TARGET xkbregistry)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 find_program(DISPLAYS_WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 set(DISPLAYS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
-file(MAKE_DIRECTORY ${DISPLAYS_GENERATED_DIR})
-set(DISPLAYS_PROTOCOL_SOURCES)
-foreach(name wlr-output-management-unstable-v1 vela-output-preview-v1)
-    set(xml ${PROJECT_SOURCE_DIR}/protocols/${name}.xml)
-    set(header ${DISPLAYS_GENERATED_DIR}/${name}-client-protocol.h)
-    set(code ${DISPLAYS_GENERATED_DIR}/${name}-protocol.c)
-    add_custom_command(OUTPUT ${header} ${code}
-        COMMAND ${DISPLAYS_WAYLAND_SCANNER} client-header ${xml} ${header}
-        COMMAND ${DISPLAYS_WAYLAND_SCANNER} private-code ${xml} ${code}
-        DEPENDS ${xml})
-    list(APPEND DISPLAYS_PROTOCOL_SOURCES ${header} ${code})
-endforeach()
+vela_client_sources(DISPLAYS_PROTOCOL_SOURCES ${DISPLAYS_WAYLAND_SCANNER} ${DISPLAYS_GENERATED_DIR}
+    ${PROJECT_SOURCE_DIR}/protocols/wlr-output-management-unstable-v1.xml
+    ${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml)
 # Recording a custom shortcut: the compositor's shortcuts stay off for
 # Settings' window meanwhile (docs/keyboard.md §9.1).
 pkg_get_variable(SETTINGS_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
-set(SETTINGS_INHIBIT_XML
+vela_client_sources(SETTINGS_INHIBIT_SOURCES ${DISPLAYS_WAYLAND_SCANNER} ${DISPLAYS_GENERATED_DIR}
     ${SETTINGS_WAYLAND_PROTOCOLS_DIR}/unstable/keyboard-shortcuts-inhibit/keyboard-shortcuts-inhibit-unstable-v1.xml)
-set(SETTINGS_INHIBIT_HEADER ${DISPLAYS_GENERATED_DIR}/keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h)
-set(SETTINGS_INHIBIT_CODE ${DISPLAYS_GENERATED_DIR}/keyboard-shortcuts-inhibit-unstable-v1-protocol.c)
-add_custom_command(OUTPUT ${SETTINGS_INHIBIT_HEADER} ${SETTINGS_INHIBIT_CODE}
-    COMMAND ${DISPLAYS_WAYLAND_SCANNER} client-header ${SETTINGS_INHIBIT_XML} ${SETTINGS_INHIBIT_HEADER}
-    COMMAND ${DISPLAYS_WAYLAND_SCANNER} private-code ${SETTINGS_INHIBIT_XML} ${SETTINGS_INHIBIT_CODE}
-    DEPENDS ${SETTINGS_INHIBIT_XML})
 # One target compiles it, for Settings and its test: two targets with the
 # same custom command could run it at once.
-add_library(vela-settings-inhibit STATIC ${SETTINGS_INHIBIT_HEADER} ${SETTINGS_INHIBIT_CODE})
+add_library(vela-settings-inhibit STATIC ${SETTINGS_INHIBIT_SOURCES})
 target_include_directories(vela-settings-inhibit PUBLIC ${DISPLAYS_GENERATED_DIR})
 target_link_libraries(vela-settings-inhibit PUBLIC PkgConfig::DISPLAYS_WAYLAND)
 add_library(vela-displays STATIC src/displays.cpp src/displays.h ${DISPLAYS_PROTOCOL_SOURCES})
@@ -91,11 +76,17 @@ set(SETTINGS_QML_FILES
     qml/SettingsSearch.qml
     qml/NetworkStartup.qml
     qml/Card.qml
+    qml/ActionCard.qml
+    qml/ChoiceCard.qml
+    qml/ExpandingCard.qml
+    qml/IntegerCard.qml
+    qml/SwitchCard.qml
     qml/SwitchRow.qml
     qml/ChoiceRow.qml
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
+    qml/PageLink.qml
     qml/TouchChoice.qml
     qml/TouchLink.qml
     qml/TouchOptions.qml
@@ -262,27 +253,19 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME settings-preferences COMMAND vela-preferences-test PRIVATE_DBUS TIMEOUT 120)
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).
-    qt_add_executable(vela-customshortcuts-test tests/customshortcuts_test.cpp)
-    target_include_directories(vela-customshortcuts-test PRIVATE src)
-    target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-custom-shortcuts Qt6::Test)
-    vela_add_qt_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+    vela_qt_unit(vela-customshortcuts-test settings-customshortcuts SOURCES tests/customshortcuts_test.cpp INCLUDES src
+        LIBRARIES vela-custom-shortcuts)
     # Check the recorder independently of Vela.Controls.
     vela_add_qt_import_test(settings-customshortcuts-imports vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
-    qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)
-    target_include_directories(vela-systeminfo-test PRIVATE src)
-    target_compile_options(vela-systeminfo-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
-    vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
+    vela_qt_unit(vela-systeminfo-test settings-systeminfo SOURCES tests/systeminfo_test.cpp src/systeminfo.h
+        INCLUDES src LIBRARIES Qt6::Core)
 
     # Default apps' candidates, on file types and apps of the test's own.
-    qt_add_executable(vela-defaultapps-test tests/defaultapps_test.cpp)
-    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC} ${SHELL_SRC}/../tests)
-    target_compile_options(vela-defaultapps-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-defaultapps-test PRIVATE vela-default-apps Qt6::Test)
-    vela_add_qt_test(NAME settings-defaultapps COMMAND vela-defaultapps-test)
+    vela_qt_unit(vela-defaultapps-test settings-defaultapps
+        SOURCES tests/defaultapps_test.cpp
+        INCLUDES src ${SHELL_SRC} ${SHELL_SRC}/../tests LIBRARIES vela-default-apps)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp)
@@ -292,37 +275,26 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-keyboardlayouts-test PRIVATE KEYBOARD_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/keyboard")
     vela_add_qt_test(NAME settings-keyboardlayouts COMMAND vela-keyboardlayouts-test)
     # Keyboard > Typing's keys over the XKB options.
-    qt_add_executable(vela-keyboardoptions-test tests/keyboardoptions_test.cpp)
-    target_include_directories(vela-keyboardoptions-test PRIVATE src)
-    target_compile_options(vela-keyboardoptions-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardoptions-test PRIVATE vela-keyboard-options Qt6::Test)
-    vela_add_qt_test(NAME settings-keyboardoptions COMMAND vela-keyboardoptions-test)
+    vela_qt_unit(vela-keyboardoptions-test settings-keyboardoptions SOURCES tests/keyboardoptions_test.cpp INCLUDES src
+        LIBRARIES vela-keyboard-options)
     # Trying a layout: its keymap, drawing and typing (system XKB data).
-    qt_add_executable(vela-keyboardpreview-test tests/keyboardpreview_test.cpp)
-    target_include_directories(vela-keyboardpreview-test PRIVATE src)
-    target_compile_options(vela-keyboardpreview-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardpreview-test PRIVATE vela-keyboard-preview Qt6::Test)
-    vela_add_qt_test(NAME settings-keyboardpreview COMMAND vela-keyboardpreview-test ISOLATE_XDG)
+    vela_qt_unit(vela-keyboardpreview-test settings-keyboardpreview SOURCES tests/keyboardpreview_test.cpp INCLUDES src
+        LIBRARIES vela-keyboard-preview OPTIONS ISOLATE_XDG)
 
     # The notification area's icons, from a fake watcher on a private bus.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
-        qt_add_executable(vela-trayicons-test tests/trayicons_test.cpp
-            ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h)
-        target_include_directories(vela-trayicons-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
-        target_compile_options(vela-trayicons-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-trayicons-test PRIVATE vela-tray-icons Qt6::Test)
-        vela_add_qt_test(NAME settings-trayicons COMMAND vela-trayicons-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+        vela_qt_unit(vela-trayicons-test settings-trayicons
+            SOURCES tests/trayicons_test.cpp ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h
+            INCLUDES src ${PROJECT_SOURCE_DIR}/common/tests LIBRARIES vela-tray-icons
+            OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 30)
 
         # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
-        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp src/systeminfo.h src/settingspages.h
-            ${SHELL_SRC}/desktopexec.h)
-        target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
-        target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-startup-backends-test PRIVATE vela-startup-backends vela-apps vela-tray-icons
-            vela-settings-catalog Qt6::Qml Qt6::Test)
-        vela_add_qt_test(NAME settings-startup-backends COMMAND vela-startup-backends-test
-            REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+        vela_qt_unit(vela-startup-backends-test settings-startup-backends
+            SOURCES tests/startup_backends_test.cpp src/systeminfo.h src/settingspages.h ${SHELL_SRC}/desktopexec.h
+            INCLUDES src ${SHELL_SRC}
+            LIBRARIES vela-startup-backends vela-apps vela-tray-icons vela-settings-catalog Qt6::Qml
+            OPTIONS REQUIRE_PRIVATE_DBUS TIMEOUT 30)
     endif()
 endif()
 

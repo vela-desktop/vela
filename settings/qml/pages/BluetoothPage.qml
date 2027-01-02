@@ -31,7 +31,7 @@ Page {
         objectName: "power"
         visible: Bluetooth.available || Bluetooth.platformBlocked
         icon: Bluetooth.powered ? "preferences-system-bluetooth" : "preferences-system-bluetooth-inactive"
-        title: qsTr("Bluetooth")
+        title: qsTranslate("SettingsCatalog", "Bluetooth")
         // BlueZ's own Discoverable (§6.6, rule 2).
         description: !Bluetooth.powered ? qsTr("Off")
             : Bluetooth.adapter.discoverable ? qsTr("Discoverable as \"%1\"").arg(Bluetooth.adapter.name)
@@ -40,34 +40,31 @@ Page {
         controlName: "switch"
         checked: Bluetooth.powered
         usable: Bluetooth.active
-        accessibleName: qsTr("Bluetooth")
+        accessibleName: qsTranslate("SettingsCatalog", "Bluetooth")
         onRequested: value => Bluetooth.setPowered(value)
     }
 
     StillVisibleCard {}
 
-    Card {
+    ActionCard {
         objectName: "add"
         visible: Bluetooth.available
         icon: "list-add"
         title: qsTr("Devices")
         description: qsTr("Mouse, keyboard, pen, audio, displays and docks, other devices")
-        trailing: Button {
-            objectName: "addButton"
-            text: qsTr("Add device")
-            usable: Bluetooth.powered && Bluetooth.active
-            onClicked: addDialog.start()
-        }
+        buttonName: "addButton"
+        buttonText: qsTranslate("SettingsCatalog", "Add device")
+        usable: Bluetooth.powered && Bluetooth.active
+        onTriggered: addDialog.start()
     }
 
-    Text {
+    BodyText {
         objectName: "error"
         visible: text !== "" && !addDialog.visible
         width: parent.width
         text: Bluetooth.error
         textFormat: Text.PlainText
         color: Theme.critical
-        font.pixelSize: Theme.fontBody
         wrapMode: Text.Wrap
         topPadding: 8
         bottomPadding: 8
@@ -120,25 +117,19 @@ Page {
 
     CardGroup {
         title: qsTr("Related settings")
-        LinkCard {
-            icon: "input-mouse"
-            title: qsTr("Mouse")
+        PageLink {
+            destination: "mouse"
             description: qsTr("Buttons, pointer speed, scrolling")
-            onClicked: root.navigate("mouse")
         }
-        LinkCard {
+        PageLink {
             visible: Prefs.hasTouchpad
-            icon: "input-touchpad"
-            title: qsTr("Touchpad")
+            destination: "touchpad"
             description: qsTr("Taps, gestures, scrolling")
-            onClicked: root.navigate("touchpad")
         }
         TouchLink {}
-        LinkCard {
-            icon: "audio-speakers"
-            title: qsTr("Sound")
+        PageLink {
+            destination: "sound"
             description: qsTr("Where sound from connected devices goes")
-            onClicked: root.navigate("sound")
         }
     }
 
@@ -150,12 +141,10 @@ Page {
         title: qsTr("Remove this device?")
         buttons: [{ text: qsTr("Remove"), accent: true, value: "remove" }, { text: qsTr("Cancel"), value: "cancel" }]
         onChosen: value => { if (value === "remove") Bluetooth.removeDevice(device.path) }
-        Text {
+        BodyText {
             width: parent.width
             text: removeDialog.device ? qsTr("To use %1 again, you'll need to pair it once more.").arg(removeDialog.device.name) : ""
             textFormat: Text.PlainText
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             wrapMode: Text.Wrap
         }
     }

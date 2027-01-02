@@ -48,7 +48,7 @@ Card {
         bottomPadding: 4
         Line {
             objectName: "inUseTaskbar"
-            label: qsTr("Taskbar")
+            label: qsTranslate("SettingsCatalog", "Taskbar")
             value: card.styleName("taskbar")
             page: "taskbar"
             reveal: "taskbar"
@@ -107,22 +107,19 @@ Card {
             }
         }
         contentItem: Item {
-            Text {
+            BodyText {
                 id: labelText
                 anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
                 width: Math.min(implicitWidth, parent.width * 0.5)
                 text: line.label
                 textFormat: Text.PlainText
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
-            Text {
+            BodyText {
                 anchors { left: labelText.right; leftMargin: 16; right: chevron.left; rightMargin: 12; verticalCenter: parent.verticalCenter }
                 text: line.value
                 textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 horizontalAlignment: Text.AlignRight
                 elide: Text.ElideRight
             }

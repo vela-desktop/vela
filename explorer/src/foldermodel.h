@@ -89,7 +89,7 @@ public:
     void setFileFilter(bool directoriesOnly, const QStringList& globs = {}, const QStringList& types = {});
     ~FolderModel() override;
 
-    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -108,7 +108,7 @@ public:
     Q_INVOKABLE void sortBy(int column, bool descending);
 
     static QStringList subfolders(const QString& path, bool hidden);
-    Q_INVOKABLE void reload();
+    Q_INVOKABLE void reload() { start(!m_items.isEmpty() || !m_filtered.isEmpty()); }
     QString directoryId() const { return m_directoryId; }
     Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
     Q_INVOKABLE QVariant deletionPlan(const QStringList& paths) const;
@@ -119,7 +119,7 @@ public:
     Q_INVOKABLE void receiveArrival(
         const QString& path, bool rename, const QString& request, bool active, const QString& entryKey);
     Q_INVOKABLE QString pathAt(int row) const;
-    Q_INVOKABLE bool isDirAt(int row) const;
+    Q_INVOKABLE bool isDirAt(int row) const { return row >= 0 && row < m_items.size() && m_items.at(row).isDir; }
     Q_INVOKABLE int indexOf(const QString& path) const;
     // Files and directories still present, each in the caller's order.
     Q_INVOKABLE QVariantMap splitPaths(const QStringList& paths) const;
@@ -135,7 +135,7 @@ public:
     int currentIndex() const { return m_current; }
     int selectionVersion() const { return m_selectionVersion; }
     void setCurrentIndex(int row);
-    Q_INVOKABLE bool isSelected(int row) const;
+    Q_INVOKABLE bool isSelected(int row) const { return m_selected.contains(row); }
     Q_INVOKABLE void select(int row); // only this one
     Q_INVOKABLE void toggle(int row);
     Q_INVOKABLE void extendSelection(int to, bool add, bool keyboard = false);

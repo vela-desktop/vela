@@ -129,40 +129,20 @@ Window {
                         }
 
                         // Icon and title above the preview.
-                        Row {
+                        PreviewHeading {
                             id: header
                             anchors { left: parent.left; right: parent.right; top: parent.top; margins: 12 }
-                            spacing: 8
-
-                            WindowIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                identifier: card.identifier
-                            }
-                            Text {
-                                width: header.width - 24
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: card.title
-                                color: Theme.text
-                                font.pixelSize: Theme.fontCaption
-                                elide: Text.ElideRight
-                            }
+                            centered: true
+                            identifier: card.identifier
+                            title: card.title
                         }
 
                         Item {
                             anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: header.bottom; margins: 12 }
 
-                            WindowThumbnail {
-                                id: thumbnail
-                                anchors.fill: parent
+                            PreviewImage {
+                                identifier: card.identifier
                                 previews: photos
-                                identifier: card.identifier
-                            }
-                            // Until the preview exists: the big icon.
-                            WindowIcon {
-                                anchors.centerIn: parent
-                                visible: thumbnail.status !== Image.Ready
-                                identifier: card.identifier
-                                size: 48
                             }
                         }
                     }

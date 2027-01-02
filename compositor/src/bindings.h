@@ -35,7 +35,7 @@ void vela_window_menu_show(struct vela_server *server, struct vela_view *view, d
 // restore, move, resize, minimize, maximize, close, activate, snap-left,
 // snap-right, "snap x0 y0 x1 y1 [quiet [window]]", activate-group, "move-to
 // N", move-to-new, sticky, unsticky, app-sticky, app-unsticky; parsed by
-// vela_command_parse_window_action (command_parse.h).
+// parse_window_action (command_parse.c).
 struct vela_window_action_args;
 void vela_window_action(
     struct vela_server *server, struct vela_view *view, const struct vela_window_action_args *action);

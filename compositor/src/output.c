@@ -493,10 +493,7 @@ static void update_blanking(struct vela_server *server)
 
 static void reset_wake_retries(struct vela_output *output)
 {
-    if (output->wake_retry) {
-        wl_event_source_remove(output->wake_retry);
-        output->wake_retry = NULL;
-    }
+    vela_remove_source(&output->wake_retry);
     output->wake_attempts = 0;
     output->wake_after_ns = 0;
 }
@@ -548,21 +545,13 @@ static void handle_destroy(struct wl_listener *listener, void *data)
     wl_list_remove(&output->request_state.link);
     wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
-    if (output->vblank_source) {
-        wl_event_source_remove(output->vblank_source);
-    }
+    vela_remove_source(&output->vblank_source);
     if (output->vblank_fd >= 0) {
         close(output->vblank_fd);
     }
-    if (output->idle_frame) {
-        wl_event_source_remove(output->idle_frame);
-    }
-    if (output->retry_timer) {
-        wl_event_source_remove(output->retry_timer);
-    }
-    if (output->latch_source) {
-        wl_event_source_remove(output->latch_source);
-    }
+    vela_remove_source(&output->idle_frame);
+    vela_remove_source(&output->retry_timer);
+    vela_remove_source(&output->latch_source);
     if (output->latch_fd >= 0) {
         close(output->latch_fd);
     }
@@ -712,8 +701,7 @@ bool vela_output_enable_fallback(struct vela_output *output)
 static int retry_wake(void *data)
 {
     struct vela_output *output = data;
-    wl_event_source_remove(output->wake_retry);
-    output->wake_retry = NULL;
+    vela_remove_source(&output->wake_retry);
     if (!output->powered) {
         vela_output_set_powered(output, true);
     } else if (output->wake_frame_pending && output->wlr->enabled

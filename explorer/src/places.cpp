@@ -280,11 +280,6 @@ void Places::saveQuickAccess()
     loadQuickAccess();
 }
 
-bool Places::isPinned(const QString& path) const
-{
-    return m_pinned.contains(path);
-}
-
 void Places::pin(const QString& path)
 {
     if (!m_pinned.contains(path)) {

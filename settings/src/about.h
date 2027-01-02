@@ -38,7 +38,7 @@ public:
 
     // Populate Device/System specifications and query GPUs asynchronously.
     // Called when AboutPage opens so startup never probes PCI devices.
-    Q_INVOKABLE void loadDetails();
+    Q_INVOKABLE void loadDetails() { ensureDetails(true); }
     Q_INVOKABLE void rename(const QString& name);
     // The specifications as text, for "Copy".
     Q_INVOKABLE QString asText();

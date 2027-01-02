@@ -50,6 +50,11 @@ TEST(CommandParse, SharedPrefixes)
     EXPECT_STREQ(parse("watch lock").data.text, "lock");
     EXPECT_EQ(parse("").kind, VELA_CMD_EMPTY);
     EXPECT_EQ(parse("logout now").kind, VELA_CMD_UNKNOWN);
+    EXPECT_EQ(parse("sticky-keys").kind, VELA_CMD_UNKNOWN);
+    EXPECT_EQ(parse("sticky-keys toggle").data.toggle, VELA_COMMAND_TOGGLE_FLIP);
+    EXPECT_EQ(parse("color-filter on").data.toggle, VELA_COMMAND_TOGGLE_ON);
+    EXPECT_EQ(parse("window active move-to-new").data.window.parsed_action.kind, VELA_WINDOW_ACTION_MOVE_TO_NEW);
+    EXPECT_EQ(parse("window active move-to-new ").data.window.parsed_action.kind, VELA_WINDOW_ACTION_UNKNOWN);
 }
 
 TEST(CommandParse, AllowActivation)

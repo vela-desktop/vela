@@ -74,12 +74,10 @@ Item {
             usable: player.seekable
             onMoved: player.position = value
         }
-        Text {
+        CaptionText {
             id: time
             anchors.verticalCenter: parent.verticalCenter
             text: media.clock(player.position) + " / " + media.clock(player.duration)
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
         }
         ToolButton {
             id: speed

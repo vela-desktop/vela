@@ -79,7 +79,7 @@ Page {
                 subtle: true
                 width: 32
                 padding: 0
-                Accessible.name: qsTr("Properties")
+                Accessible.name: qsTranslate("SettingsCatalog", "Properties")
                 onClicked: root.showSoundDevice(device.kind, device.modelData.name, device.modelData.device)
                 contentItem: Item {
                     Chevron {
@@ -124,12 +124,10 @@ Page {
                 value: volumeCard.device ? volumeCard.device.volume : 0
                 onMoved: Audio.setVolume(volumeCard.kind, volumeCard.device.name, value)
             }
-            Text {
+            BodyText {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 32
                 text: volumeCard.device ? Math.round(volumeCard.device.volume * 100) : ""
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 horizontalAlignment: Text.AlignRight
             }
         }
@@ -145,10 +143,8 @@ Page {
     CardGroup {
         visible: Audio.available
         title: qsTr("Output")
-        Text {
+        CaptionText {
             text: qsTr("Choose where to play sound")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             bottomPadding: 4
         }
         Repeater {
@@ -165,10 +161,8 @@ Page {
     CardGroup {
         visible: Audio.available && Audio.inputs.length > 0
         title: qsTr("Input")
-        Text {
+        CaptionText {
             text: qsTr("Choose a device for speaking or recording")
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontCaption
             bottomPadding: 4
         }
         Repeater {
@@ -208,46 +202,40 @@ Page {
                 onClicked: root.showSoundDevice("", "", modelData.name)
             }
         }
-        LinkCard {
-            icon: "view-media-equalizer"
-            title: qsTr("Volume mixer")
+        PageLink {
+            destination: "volume-mixer"
             description: qsTr("Each app's volume, and the devices it uses")
-            onClicked: root.navigate("volume-mixer")
         }
-        Card {
+        ChoiceCard {
             id: rateCard
             readonly property var choices: [{ text: qsTr("Automatic"), rate: 0 }]
                 .concat(Audio.sampleRates.map(r => ({ text: qsTr("%1 Hz").arg(r), rate: r })))
                 .concat(Audio.sampleRateMode === "custom" ? [{ text: qsTr("Custom"), rate: -1 }] : [])
             visible: Audio.sampleRateMode !== ""
             icon: "chronometer"
-            title: qsTr("Sample rate")
+            title: qsTranslate("SettingsCatalog", "Sample rate")
             description: Audio.sampleRateError ? qsTr("Couldn't apply the sample rate. Please try again.")
                 : Audio.sampleRateMode === "automatic"
                 ? qsTr("Sound plays at its own rate, without conversion")
                 : Audio.sampleRateMode === "fixed"
                     ? qsTr("All sound is converted to %1 Hz").arg(Audio.sampleRate)
                     : qsTr("Set elsewhere: %1 Hz").arg(Audio.allowedRates.join(", "))
-            trailing: Choice {
-                model: rateCard.choices
-                currentIndex: rateCard.choices.findIndex(c => c.rate === Audio.sampleRate)
-                onChosen: index => {
-                    if (rateCard.choices[index].rate >= 0) {
-                        Audio.setSampleRate(rateCard.choices[index].rate)
-                    }
+            model: rateCard.choices
+            currentIndex: rateCard.choices.findIndex(c => c.rate === Audio.sampleRate)
+            onChosen: index => {
+                if (rateCard.choices[index].rate >= 0) {
+                    Audio.setSampleRate(rateCard.choices[index].rate)
                 }
             }
         }
-        Card {
+        ActionCard {
             icon: "view-refresh"
-            title: qsTr("Restart audio")
+            title: qsTranslate("SettingsCatalog", "Restart audio")
             description: Audio.restartError ? qsTr("Couldn't restart audio. Check your systemd user services.")
                 : qsTr("If sound is stuck. Sound stops for a few seconds, and apps reconnect.")
-            trailing: Button {
-                text: qsTr("Restart")
-                usable: !Audio.restartPending
-                onClicked: Audio.restartAudio()
-            }
+            buttonText: qsTr("Restart")
+            usable: !Audio.restartPending
+            onTriggered: Audio.restartAudio()
         }
     }
 }

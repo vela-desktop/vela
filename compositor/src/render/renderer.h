@@ -250,4 +250,9 @@ struct vela_pass_result {
 };
 bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result);
 
+static inline bool vela_same_color(const struct wlr_render_color *a, const struct wlr_render_color *b)
+{
+    return a->r == b->r && a->g == b->g && a->b == b->b && a->a == b->a;
+}
+
 #endif

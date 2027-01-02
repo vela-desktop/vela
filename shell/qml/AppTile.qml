@@ -87,13 +87,12 @@ Item {
             mipmap: true
         }
 
-        Text {
+        CaptionText {
             objectName: "appTileLabel"
             width: parent.width
             text: root.name
             color: root.expressive && root.current ? Theme.secondaryContainerText : Theme.text
             Behavior on color { enabled: root.expressive; ColorFade {} }
-            font.pixelSize: Theme.fontCaption
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             maximumLineCount: root.secondLine !== "" ? 1 : 2

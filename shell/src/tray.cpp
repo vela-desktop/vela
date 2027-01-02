@@ -546,11 +546,6 @@ TrayModel::Item* TrayModel::itemById(int id) const
     return nullptr;
 }
 
-int TrayModel::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
-
 QVariant TrayModel::data(const QModelIndex& index, int role) const
 {
     const Item* item = itemAt(index.row());

@@ -15,7 +15,6 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
-#include <QGuiApplication>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -415,14 +414,7 @@ private:
 
 int main(int argc, char** argv)
 {
-    if (!isolate()) {
-        return 1;
-    }
-    QGuiApplication app(argc, argv); // offscreen: no Wayland, the history alone
-    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
-    ClipboardTest test;
-    return QTest::qExec(&test, argc, argv);
+    return runShellTest<ClipboardTest>(argc, argv);
 }
 
 #include "clipboard_test.moc"

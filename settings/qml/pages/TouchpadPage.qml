@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 // Bluetooth & devices > Touchpad, like Windows 11: on or off (also only when
 // there's a mouse), speed, taps, scroll direction and three- and four-finger
@@ -22,7 +21,7 @@ Page {
     CardGroup {
         SwitchRow {
             icon: "input-touchpad"
-            title: qsTr("Touchpad")
+            title: qsTranslate("SettingsCatalog", "Touchpad")
             checked: Prefs.touchpad
             onRequested: value => Prefs.touchpad = value
         }
@@ -32,18 +31,11 @@ Page {
             checked: Prefs.touchpadWithMouse
             onRequested: value => Prefs.touchpadWithMouse = value
         }
-        Card {
+        IntegerCard {
             icon: "transform-move"
             title: qsTr("Cursor speed")
-            trailing: Slider {
-                width: 220
-                from: 1
-                to: 20
-                stepSize: 1
-                live: false
-                value: Prefs.touchpadSpeed
-                onReleased: value => Prefs.touchpadSpeed = Math.round(value)
-            }
+            value: Prefs.touchpadSpeed
+            onReleased: value => Prefs.touchpadSpeed = value
         }
     }
 

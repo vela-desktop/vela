@@ -34,20 +34,6 @@
 
 static void finish_switch(struct vela_server *server);
 
-static void push_string(char ***items, int *count, int *capacity, const char *text)
-{
-    *items = vela_grow(*items, capacity, *count + 1, sizeof(**items));
-    (*items)[(*count)++] = vela_strdup(text);
-}
-
-static void free_strings(char **items, int count)
-{
-    for (int i = 0; i < count; ++i) {
-        free(items[i]);
-    }
-    free(items);
-}
-
 static void add_desktop(void *data, const char *name)
 {
     struct vela_workspaces *ws = data;
@@ -74,7 +60,7 @@ static void add_sticky_app(void *data, const char *app_id)
     if (!valid_sticky_app_id(app_id)) {
         return;
     }
-    push_string(&ws->sticky_apps, &ws->sticky_count, &ws->sticky_capacity, app_id);
+    vela_strings_push(&ws->sticky_apps, app_id);
 }
 
 struct vela_workspaces *vela_workspaces_create(struct vela_server *server)
@@ -105,7 +91,7 @@ void vela_workspaces_destroy(struct vela_workspaces *ws)
         free(ws->desktops[i].name);
     }
     free(ws->desktops);
-    free_strings(ws->sticky_apps, ws->sticky_count);
+    vela_strings_free(&ws->sticky_apps);
     free(ws->outgoing);
     free(ws);
 }
@@ -137,8 +123,8 @@ static void save(const struct vela_workspaces *ws)
     for (int i = 0; i < ws->count; ++i) {
         ok = fprintf(out, "desktop=%s\n", ws->desktops[i].name) >= 0 && ok;
     }
-    for (int i = 0; i < ws->sticky_count; ++i) {
-        ok = fprintf(out, "sticky-app=%s\n", ws->sticky_apps[i]) >= 0 && ok;
+    for (int i = 0; i < ws->sticky_apps.count; ++i) {
+        ok = fprintf(out, "sticky-app=%s\n", ws->sticky_apps.items[i]) >= 0 && ok;
     }
     ok = fclose(out) == 0 && ok;
     if (!ok || rename(temporary, path) != 0) {
@@ -225,9 +211,9 @@ void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out)
         }
     }
     vela_buffer_append(out, "],\"stickyApps\":[");
-    for (int i = 0; i < ws->sticky_count; ++i) {
+    for (int i = 0; i < ws->sticky_apps.count; ++i) {
         vela_buffer_append(out, i ? "," : "");
-        vela_buffer_append_json(out, ws->sticky_apps[i]);
+        vela_buffer_append_json(out, ws->sticky_apps.items[i]);
     }
     // The snap groups:
     // [{"output":name,"windows":[{"id":...,"tile":[x0,y0,x1,y1]}]}], in the
@@ -301,22 +287,12 @@ void vela_workspaces_announce(struct vela_server *server)
 
 // ---------------------------------------------------------------- windows --
 
-static bool is_sticky_app(const struct vela_workspaces *ws, const char *app_id)
-{
-    for (int i = 0; i < ws->sticky_count; ++i) {
-        if (strcmp(ws->sticky_apps[i], app_id) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 void vela_workspaces_view_mapped(struct vela_server *server, struct vela_view *view)
 {
     struct vela_workspaces *ws = server->workspaces;
     view->map_serial = ws->next_map_serial++;
     view->workspace = ws->current;
-    view->sticky = is_sticky_app(ws, vela_view_app_id(view));
+    view->sticky = vela_strings_contains(&ws->sticky_apps, vela_view_app_id(view));
 }
 
 void vela_workspaces_forget(struct vela_server *server, struct vela_view *view)
@@ -687,16 +663,16 @@ void vela_workspaces_set_app_sticky(struct vela_server *server, const char *app_
         return;
     }
     int kept = 0;
-    for (int i = 0; i < ws->sticky_count; ++i) {
-        if (strcmp(ws->sticky_apps[i], app_id) == 0) {
-            free(ws->sticky_apps[i]);
+    for (int i = 0; i < ws->sticky_apps.count; ++i) {
+        if (strcmp(ws->sticky_apps.items[i], app_id) == 0) {
+            free(ws->sticky_apps.items[i]);
         } else {
-            ws->sticky_apps[kept++] = ws->sticky_apps[i];
+            ws->sticky_apps.items[kept++] = ws->sticky_apps.items[i];
         }
     }
-    ws->sticky_count = kept;
+    ws->sticky_apps.count = kept;
     if (on) {
-        push_string(&ws->sticky_apps, &ws->sticky_count, &ws->sticky_capacity, app_id);
+        vela_strings_push(&ws->sticky_apps, app_id);
     }
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {

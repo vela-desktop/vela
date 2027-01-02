@@ -72,17 +72,8 @@ static void set_value(struct section *section, enum key key, const char *value)
     section->has[key] = true;
 }
 
-// The Italian keys and values of schermi.conf with the current names.
-static const char *modern_key(const char *key)
-{
-    static const char *const legacy[KEY_COUNT] = { "attivo", "modo", "scala", "rotazione", "posizione" };
-    for (int i = 0; i < KEY_COUNT; ++i) {
-        if (strcmp(key, legacy[i]) == 0) {
-            return key_names[i];
-        }
-    }
-    return key;
-}
+// Read schermi.conf with either Italian or current keys.
+static const char *const legacy_keys[KEY_COUNT] = { "attivo", "modo", "scala", "rotazione", "posizione" };
 
 static void modern_value(const char *value, char *out, size_t size)
 {
@@ -108,30 +99,21 @@ static bool read_file(struct file *file)
     if (!vela_config_path("outputs.conf", path, sizeof(path))) {
         return false;
     }
-    bool missing = false;
-    FILE *in = vela_config_open(path, &missing);
-    if (!in && !missing) {
-        return false;
-    }
-    bool legacy = !in;
+    struct vela_reader in = vela_reader_open(path);
+    const bool legacy = in.missing;
     if (legacy) {
         if (!vela_config_path("schermi.conf", path, sizeof(path))) {
             return true; // no legacy file either: no saved outputs
         }
-        in = vela_config_open(path, &missing);
-        if (!in) {
-            return missing;
-        }
+        in = vela_reader_open(path);
     }
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t n = 0;
-    int status;
+    if (!in.file) {
+        return in.missing;
+    }
     struct section *current = NULL;
-    while ((status = vela_read_line(in, &line, &capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
-            line[--n] = '\0';
-        }
+    while (vela_reader_next(&in)) {
+        char *line = in.line;
+        ssize_t n = in.length;
         if (n == 0 || line[0] == '#') {
             continue;
         }
@@ -144,33 +126,27 @@ static bool read_file(struct file *file)
             continue;
         }
         *eq = '\0';
-        const char *key = legacy ? modern_key(line) : line;
-        char value[64];
-        if (legacy) {
-            modern_value(eq + 1, value, sizeof(value));
-        } else {
-            snprintf(value, sizeof(value), "%s", eq + 1);
-        }
         for (int i = 0; i < KEY_COUNT; ++i) {
-            if (strcmp(key, key_names[i]) == 0) {
-                set_value(current, (enum key)i, value);
+            if (strcmp(line, key_names[i]) != 0 && !(legacy && strcmp(line, legacy_keys[i]) == 0)) {
+                continue;
             }
+            if (legacy) {
+                modern_value(eq + 1, current->values[i], sizeof(current->values[i]));
+                current->has[i] = true;
+            } else {
+                set_value(current, (enum key)i, eq + 1);
+            }
+            break;
         }
     }
-    free(line);
-    fclose(in);
-    return status == 0;
+    return vela_reader_finish(&in);
 }
 
 bool vela_output_config_load(const char *key, struct vela_saved_output *out)
 {
     struct file file;
-    if (!read_file(&file)) {
-        // Discard partial reads rather than using incomplete saved settings.
-        free_file(&file);
-        return false;
-    }
-    struct section *section = find_section(&file, key);
+    // Discard partial reads rather than using incomplete saved settings.
+    struct section *section = read_file(&file) ? find_section(&file, key) : NULL;
     if (!section) {
         free_file(&file);
         return false;

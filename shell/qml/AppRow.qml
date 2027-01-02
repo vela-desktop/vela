@@ -12,64 +12,28 @@ import Vela.Controls
 // dragged out as its launcher, or onto the pinned apps (§6). When
 // `letterClickable`, the letter is a button of its own (letterClicked), on a
 // pill under the pointer, filled when it's the letter chosen.
-ListItem {
+LauncherRow {
     id: row
 
-    required property int index
     required property string appId
     required property string name
-    required property string iconName
     required property string letter
     required property bool firstOfLetter
     required property string secondLine
     required property bool isNew
-    // The keyboard's row (Start's selection).
-    property bool current: false
-    property url launcherUrl
     property bool letterClickable: false
     // All apps keeps only this row's letter.
     property bool letterChosen: false
-    // While dragged: Start's pinned apps take it (application/x-vela-start-pin).
-    readonly property bool dragging: launcherDrag.active
-    signal activated()
-    signal contextRequested(real x, real y) // in the row's coordinates
-    signal launcherDropped()
     signal letterClicked()
 
     height: secondLine !== "" ? 56 : 48
-    checked: current
-    padding: 0
     leftPadding: 4
-    rightPadding: 12
-    Accessible.role: Accessible.ListItem
     Accessible.name: isNew ? qsTr("%1, new").arg(name) : name
     Accessible.description: secondLine
-    Accessible.selected: current
 
-    Drag.active: launcherDrag.active
-    Drag.dragType: Drag.Automatic
-    Drag.supportedActions: Qt.CopyAction
-    Drag.proposedAction: Qt.CopyAction
+    // A pin can be dropped on Start as well as on the desktop.
     Drag.keys: ["text/uri-list", "application/x-vela-start-pin"]
     Drag.mimeData: ({ "text/uri-list": launcherUrl.toString(), "application/x-vela-start-pin": appId })
-    Drag.onDragFinished: action => { if (action === Qt.CopyAction) row.launcherDropped() }
-
-    DragHandler {
-        id: launcherDrag
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-        enabled: row.launcherUrl.toString() !== ""
-        acceptedButtons: Qt.LeftButton
-        target: null
-    }
-
-    TapHandler {
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-        acceptedButtons: Qt.RightButton
-        onTapped: eventPoint => row.contextRequested(eventPoint.position.x, eventPoint.position.y)
-    }
-
-    TouchPress { id: touch; inFlickable: true }
-    onClicked: touch.choose(row.activated, () => row.contextRequested(touch.position.x, touch.position.y))
 
     contentItem: Item {
         Item {
@@ -86,7 +50,7 @@ ListItem {
                 visible: row.firstOfLetter && (row.letterChosen || (letterColumn.button && letterMouse.containsMouse))
                 color: row.letterChosen ? Theme.accentFill : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
             }
-            Text {
+            BodyText {
                 objectName: "appRowLetter"
                 anchors.fill: parent
                 horizontalAlignment: Text.AlignHCenter
@@ -94,7 +58,6 @@ ListItem {
                 text: row.firstOfLetter ? row.letter : ""
                 color: row.letterChosen ? Theme.accentText
                     : letterColumn.button && letterMouse.containsMouse ? Theme.accent : Theme.textSecondary
-                font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
             }
             // Over the row: a click here is the letter's, not a launch.
@@ -134,13 +97,11 @@ ListItem {
                 font.pixelSize: Theme.fontBody + 1
                 elide: Text.ElideRight
             }
-            Text {
+            CaptionText {
                 objectName: "appRowSecondLine"
                 width: parent.width
                 visible: text !== ""
                 text: row.secondLine
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
         }
@@ -154,12 +115,11 @@ ListItem {
             height: newText.implicitHeight + 4
             radius: height / 2
             color: row.expressive ? Theme.primaryContainer : Theme.accentFill
-            Text {
+            CaptionText {
                 id: newText
                 anchors.centerIn: parent
                 text: qsTr("New")
                 color: row.expressive ? Theme.primaryContainerText : Theme.accentText
-                font.pixelSize: Theme.fontCaption
                 font.weight: Font.DemiBold
             }
         }

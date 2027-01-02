@@ -7,20 +7,13 @@
 // first; an evicted entry can be remembered again; nothing is left allocated
 // after the cache is destroyed (the sanitizer build checks that).
 
+#include "test_check.h"
 #include "icon_cache.h"
 
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-// CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "FAILED: %s (%s:%d)\n", #expr, __FILE__, __LINE__); \
-        exit(EXIT_FAILURE); \
-    } \
-} while (0)
 
 // A size x size image whose every pixel is `value`. From malloc directly:
 // this is test code, and the cache frees it with free().

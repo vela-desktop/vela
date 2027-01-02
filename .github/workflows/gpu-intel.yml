@@ -199,77 +199,21 @@ jobs:
         env:
           TESTS: ${{ inputs.tests }}
           VELA_TEST_FILTER: ${{ inputs.test_filter }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$VELA_TEST_FILTER" && -z "$TESTS" ]]; then
-            echo '::error::test_filter needs tests too, to pick the suite it filters'
-            exit 1
-          fi
-          only=()
-          if [[ -n "$TESTS" ]]; then only=(-R "$TESTS"); fi
-          ctest --test-dir "$RUNNER_TEMP/vela-gpu-build" \
-            -L '^gpu$' "${only[@]}" --output-on-failure \
-            --output-junit "$RUNNER_TEMP/vela-intel-junit.xml" \
-            | tee "$RUNNER_TEMP/vela-intel-ctest.log"
+        run: bash scripts/ci/gpu-tests.sh intel
 
       - name: Reject skipped or missing GPU tests
         shell: bash
         env:
           PARTIAL: ${{ inputs.tests != '' || inputs.test_filter != '' }}
           TEST_FILTER: ${{ inputs.test_filter }}
-        run: |
-          set -euo pipefail
-          python3 - "$RUNNER_TEMP/vela-intel-junit.xml" <<'PY'
-          import os
-          import sys
-          import xml.etree.ElementTree as ET
-
-          cases = list(ET.parse(sys.argv[1]).iter("testcase"))
-          skipped = [case.attrib.get("name", "<unnamed>")
-                     for case in cases if case.find("skipped") is not None]
-          if not cases:
-              print("::error::No GPU tests were executed")
-              sys.exit(1)
-
-          names = {case.attrib.get("name", "") for case in cases}
-          missing = [name for name in ("sharpness", "sharpness-cpu")
-                     if name not in names]
-          if not any(name.startswith("functional-") for name in names):
-              missing.append("functional-*")
-          # test_filter applies only to functional-* entries: on sharpness
-          # alone it would be ignored, and the run would pass without it.
-          if os.environ["TEST_FILTER"] and not any(name.startswith("functional-") for name in names):
-              print("::error::test_filter selected no functional test: tests must pick a functional-* entry")
-              sys.exit(1)
-          # A partial run, asked for by name, needs only what it selected.
-          if missing and os.environ["PARTIAL"] != "true":
-              print("::error::Required GPU suites missing: " + ", ".join(missing))
-              sys.exit(1)
-          if skipped:
-              print("::error::GPU tests skipped: " + ", ".join(skipped))
-              sys.exit(1)
-          print(f"All {len(cases)} GPU CTest entries were executed (none skipped).")
-          PY
+        run: python3 scripts/ci/check-gpu-junit.py "$RUNNER_TEMP/vela-intel-junit.xml"
 
       # Explicitly opt in to video encoding: raw frames can use substantial disk.
       - name: Smoke test real promo capture (100% and 125% scaling)
         if: inputs.record_promo_smoke
         shell: bash
         timeout-minutes: 25
-        run: |
-          set -euo pipefail
-          for required in ffmpeg ffprobe dbus-daemon pipewire wireplumber pw-cat pw-dump unshare; do
-            command -v "$required" >/dev/null || { echo "::error::Missing promo dependency: $required"; exit 1; }
-          done
-          for scale in 1.0 1.25; do
-            out="$RUNNER_TEMP/vela-promo-smoke-$scale"
-            /usr/bin/python3 scripts/record-promo.py desktop start-menu snap-assist \
-              --build "$RUNNER_TEMP/vela-gpu-build" \
-              --out "$out" --resolution 1280x720 --scale "$scale" --fps 30 --no-reel
-            /usr/bin/python3 scripts/verify-promo.py --out "$out" desktop start-menu snap-assist
-            # Do not retain massive frames or footage on a self-hosted runner.
-            rm -rf -- "$out"
-          done
+        run: bash scripts/ci/gpu-promo.sh
 
       # Generate the report only after all mandatory GPU tests have executed
       # without skips; untrusted pull request code is never auto-dispatched.

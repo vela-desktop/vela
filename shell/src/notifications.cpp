@@ -86,9 +86,32 @@ bool NotificationServer::registerService()
 
 // ---------------------------------------------------------------- model --
 
-int NotificationServer::rowCount(const QModelIndex& parent) const
+QVariant NotificationData::data(int role) const
 {
-    return parent.isValid() ? 0 : int(m_items.size());
+    switch (role) {
+    case NotificationServer::IdRole: return id;
+    case NotificationServer::AppNameRole: return appName;
+    case NotificationServer::IconRole: return icon;
+    case NotificationServer::SummaryRole: return summary;
+    case NotificationServer::BodyRole: return body;
+    case NotificationServer::ActionsRole: return actions;
+    case NotificationServer::HasDefaultActionRole: return hasDefault;
+    default: return {};
+    }
+}
+
+QHash<int, QByteArray> NotificationData::roles(int extraRole, const QByteArray& name)
+{
+    return {
+        { NotificationServer::IdRole, "notificationId" },
+        { NotificationServer::AppNameRole, "appName" },
+        { NotificationServer::IconRole, "icon" },
+        { NotificationServer::SummaryRole, "summary" },
+        { NotificationServer::BodyRole, "body" },
+        { NotificationServer::ActionsRole, "actions" },
+        { NotificationServer::HasDefaultActionRole, "hasDefaultAction" },
+        { extraRole, name },
+    };
 }
 
 QVariant NotificationServer::data(const QModelIndex& index, int role) const
@@ -97,31 +120,13 @@ QVariant NotificationServer::data(const QModelIndex& index, int role) const
         return {};
     }
     const Notification& n = m_items[size_t(index.row())];
-    switch (role) {
-    case IdRole: return n.id;
-    case AppNameRole: return n.appName;
-    case IconRole: return n.icon;
-    case SummaryRole: return n.summary;
-    case BodyRole: return n.body;
-    case ActionsRole: return n.actions;
-    case HasDefaultActionRole: return n.hasDefault;
-    case CriticalRole: return n.critical;
-    }
-    return {};
+    if (role == CriticalRole) return n.critical;
+    return n.data(role);
 }
 
 QHash<int, QByteArray> NotificationServer::roleNames() const
 {
-    return {
-        { IdRole, "notificationId" },
-        { AppNameRole, "appName" },
-        { IconRole, "icon" },
-        { SummaryRole, "summary" },
-        { BodyRole, "body" },
-        { ActionsRole, "actions" },
-        { HasDefaultActionRole, "hasDefaultAction" },
-        { CriticalRole, "critical" },
-    };
+    return NotificationData::roles(CriticalRole, "critical");
 }
 
 int NotificationServer::rowOf(uint id) const
@@ -167,11 +172,6 @@ void NotificationServer::run(uint id, const QString& action, const QString& send
         Q_EMIT self->ActionInvoked(id, action);
         Q_EMIT self->NotificationClosed(id, uint(Reason::Dismissed));
     });
-}
-
-void NotificationServer::dismiss(uint id)
-{
-    close(id, Reason::Dismissed);
 }
 
 void NotificationServer::collectPopups()
@@ -245,7 +245,6 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     // Bounded before anything keeps them (popup, center, replacements).
     n.summary = summary.left(maxNotificationSummaryChars);
     n.body = sanitizeNotificationBody(body);
-    n.hasDefault = false;
     for (qsizetype i = 0; i + 1 < actions.size(); i += 2) {
         if (actions[i] == QLatin1String("default")) {
             n.hasDefault = true;
@@ -261,14 +260,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
 
     // Already in the notification center (replaced): updated there.
     if (oldHistory >= 0) {
-        NotificationHistory::Item& item = m_history.m_items[size_t(oldHistory)];
-        item.appName = n.appName;
-        item.icon = n.icon;
-        item.summary = n.summary;
-        item.body = n.body;
-        item.actions = n.actions;
-        item.hasDefault = n.hasDefault;
-        item.time = QDateTime::currentDateTime();
+        m_history.m_items[size_t(oldHistory)] = NotificationHistory::snapshot(n);
         Q_EMIT m_history.dataChanged(m_history.index(oldHistory), m_history.index(oldHistory));
         return id;
     }
@@ -381,9 +373,7 @@ void NotificationServer::close(uint id, Reason reason, bool announce)
 void NotificationServer::toHistory(const Notification& n)
 {
     m_history.beginInsertRows({}, 0, 0);
-    m_history.m_items.insert(m_history.m_items.begin(),
-        { n.id, n.appName, n.icon, n.summary, n.body, n.actions, n.hasDefault, QDateTime::currentDateTime(),
-            n.sender });
+    m_history.m_items.insert(m_history.m_items.begin(), NotificationHistory::snapshot(n));
     m_history.endInsertRows();
     Q_EMIT m_history.countChanged();
     // A client that never stops would grow the center (and its images)
@@ -447,11 +437,6 @@ void NotificationServer::invokeFromHistory(uint id, const QString& action, QWind
     }
 }
 
-void NotificationServer::dismissFromHistory(uint id)
-{
-    close(id, Reason::Dismissed);
-}
-
 void NotificationServer::clearHistory()
 {
     std::vector<uint> ids;
@@ -465,42 +450,19 @@ void NotificationServer::clearHistory()
 
 // ---------------------------------------------------- NotificationHistory --
 
-int NotificationHistory::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
-
 QVariant NotificationHistory::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid() || index.row() >= int(m_items.size())) {
         return {};
     }
     const Item& n = m_items[size_t(index.row())];
-    switch (role) {
-    case NotificationServer::IdRole: return n.id;
-    case NotificationServer::AppNameRole: return n.appName;
-    case NotificationServer::IconRole: return n.icon;
-    case NotificationServer::SummaryRole: return n.summary;
-    case NotificationServer::BodyRole: return n.body;
-    case NotificationServer::ActionsRole: return n.actions;
-    case NotificationServer::HasDefaultActionRole: return n.hasDefault;
-    case Qt::UserRole + 100: return n.time;
-    default: return {};
-    }
+    if (role == Qt::UserRole + 100) return n.time;
+    return n.data(role);
 }
 
 QHash<int, QByteArray> NotificationHistory::roleNames() const
 {
-    return {
-        { NotificationServer::IdRole, "notificationId" },
-        { NotificationServer::AppNameRole, "appName" },
-        { NotificationServer::IconRole, "icon" },
-        { NotificationServer::SummaryRole, "summary" },
-        { NotificationServer::BodyRole, "body" },
-        { NotificationServer::ActionsRole, "actions" },
-        { NotificationServer::HasDefaultActionRole, "hasDefaultAction" },
-        { Qt::UserRole + 100, "time" },
-    };
+    return NotificationData::roles(Qt::UserRole + 100, "time");
 }
 
 QString NotificationServer::iconFor(uint id, const QString& appIcon, const QVariantMap& hints)

@@ -379,9 +379,7 @@ static void allow_launcher_exit(struct vela_lock *lock)
     launcher->pid = lock->launcher_pid;
     launcher->timer = wl_event_loop_add_timer(lock->server->loop, finish_launcher, launcher);
     if (!launcher->timer || wl_event_source_timer_update(launcher->timer, lock->retiring ? 1 : 1000) < 0) {
-        if (launcher->timer) {
-            wl_event_source_remove(launcher->timer);
-        }
+        vela_remove_source(&launcher->timer);
         free(launcher);
         if (lock->retiring) {
             signal_launcher(lock->launcher_pid);
@@ -581,10 +579,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
         return; // never show desktop after an unsafe lock transition
     }
     // Really unlocked: the desktop is back as it was.
-    if (lock->pointer_retarget_idle) {
-        wl_event_source_remove(lock->pointer_retarget_idle);
-        lock->pointer_retarget_idle = NULL;
-    }
+    vela_remove_source(&lock->pointer_retarget_idle);
     // Neither a held pen tip nor a finger on the locker owns a press
     // on the restored desktop.
     vela_touch_cancel_all(server->input->touch);
@@ -1167,21 +1162,11 @@ void vela_lock_destroy(struct vela_lock *lock)
         stop_launcher(launcher->pid);
         forget_exiting_launcher(launcher);
     }
-    if (lock->caffeine_timer) {
-        wl_event_source_remove(lock->caffeine_timer);
-    }
-    if (lock->respawn) {
-        wl_event_source_remove(lock->respawn);
-    }
-    if (lock->idle_timer) {
-        wl_event_source_remove(lock->idle_timer);
-    }
-    if (lock->fatal_timer) {
-        wl_event_source_remove(lock->fatal_timer);
-    }
-    if (lock->pointer_retarget_idle) {
-        wl_event_source_remove(lock->pointer_retarget_idle);
-    }
+    vela_remove_source(&lock->caffeine_timer);
+    vela_remove_source(&lock->respawn);
+    vela_remove_source(&lock->idle_timer);
+    vela_remove_source(&lock->fatal_timer);
+    vela_remove_source(&lock->pointer_retarget_idle);
     free(lock->fatal_waiting);
     clear_backdrop(lock);
     vela_node_destroy(&lock->backdrop_tree->node);

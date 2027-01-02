@@ -55,6 +55,46 @@ struct vela_owner {
 #define VELA_VIEW_TITLE_MAX 1024
 #define VELA_VIEW_APP_ID_MAX 512
 
+enum vela_view_listener {
+    VELA_VIEW_MAP,
+    VELA_VIEW_UNMAP,
+    VELA_VIEW_COMMIT,
+    VELA_VIEW_CLIENT_COMMIT,
+    VELA_VIEW_DESTROY,
+    VELA_VIEW_REQUEST_MOVE,
+    VELA_VIEW_REQUEST_RESIZE,
+    VELA_VIEW_REQUEST_MAXIMIZE,
+    VELA_VIEW_REQUEST_FULLSCREEN,
+    VELA_VIEW_REQUEST_MINIMIZE,
+    VELA_VIEW_REQUEST_WINDOW_MENU,
+    VELA_VIEW_SET_TITLE,
+    VELA_VIEW_SET_APP_ID,
+    VELA_VIEW_SET_PARENT,
+    VELA_VIEW_NEW_POPUP,
+    VELA_VIEW_DECORATION_MODE,
+    VELA_VIEW_DECORATION_DESTROY,
+    // X11 only.
+    VELA_VIEW_ASSOCIATE,
+    VELA_VIEW_DISSOCIATE,
+    VELA_VIEW_REQUEST_CONFIGURE,
+    VELA_VIEW_MAP_REQUEST,
+    VELA_VIEW_REQUEST_ACTIVATE,
+    VELA_VIEW_SET_HINTS,
+    VELA_VIEW_X11_SET_ICON,
+    VELA_VIEW_SET_DECORATIONS,
+    VELA_VIEW_SET_OVERRIDE_REDIRECT,
+    VELA_VIEW_REQUEST_BELOW,
+    VELA_VIEW_REQUEST_SKIP_TASKBAR,
+    // The taskbar's requests through the handle.
+    VELA_VIEW_HANDLE_ACTIVATE,
+    VELA_VIEW_HANDLE_CLOSE,
+    VELA_VIEW_HANDLE_MAXIMIZE,
+    VELA_VIEW_HANDLE_MINIMIZE,
+    VELA_VIEW_HANDLE_FULLSCREEN,
+    VELA_VIEW_HANDLE_RECTANGLE,
+    VELA_VIEW_LISTENER_COUNT,
+};
+
 struct vela_view {
     struct vela_owner owner; // first field: the tree's vela_node.data
     struct vela_discovery_role discovery;
@@ -180,42 +220,7 @@ struct vela_view {
     bool x11_pending_activate;
     struct wl_list x11_icon_link; // queued for an initial or updated _NET_WM_ICON
 
-    struct wl_listener map_request; // X11
-    struct wl_listener map;
-    struct wl_listener unmap;
-    struct wl_listener commit;
-    struct wl_listener client_commit;
-    struct wl_listener destroy;
-    struct wl_listener request_move;
-    struct wl_listener request_resize;
-    struct wl_listener request_maximize;
-    struct wl_listener request_fullscreen;
-    struct wl_listener request_minimize;
-    struct wl_listener request_window_menu;
-    struct wl_listener set_title;
-    struct wl_listener set_app_id;
-    struct wl_listener set_parent;
-    struct wl_listener new_popup;
-    struct wl_listener decoration_mode;
-    struct wl_listener decoration_destroy;
-    // X11 only.
-    struct wl_listener x11_set_icon;
-    struct wl_listener associate;
-    struct wl_listener dissociate;
-    struct wl_listener request_configure;
-    struct wl_listener request_activate;
-    struct wl_listener set_hints;
-    struct wl_listener set_decorations;
-    struct wl_listener set_override_redirect;
-    struct wl_listener request_below;
-    struct wl_listener request_skip_taskbar;
-    // The taskbar's requests through the handle.
-    struct wl_listener handle_activate;
-    struct wl_listener handle_close;
-    struct wl_listener handle_maximize;
-    struct wl_listener handle_minimize;
-    struct wl_listener handle_fullscreen;
-    struct wl_listener handle_rectangle;
+    struct wl_listener listeners[VELA_VIEW_LISTENER_COUNT];
 };
 
 // The Wayland window protocols (xdg-shell, xdg-decoration, foreign-toplevel,

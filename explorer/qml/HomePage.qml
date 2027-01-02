@@ -18,28 +18,17 @@ Flickable {
     Component.onCompleted: Places.refreshRecent()
 
     // A file row (Favorites and Recent): name, date, folder.
-    component FileRow: Fill {
+    component FileRow: PlaceTile {
         id: row
-        required property var modelData
         width: column.width
         height: 32
-        radius: Theme.radius
-        color: rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-        Accessible.role: Accessible.ListItem
-        Accessible.name: row.modelData.name
-        Icon {
-            x: 8
-            anchors.verticalCenter: parent.verticalCenter
-            size: 16
-            source: Theme.fileIcons + encodeURIComponent(row.modelData.icon)
-        }
-        Text {
+        iconSize: 16
+        iconX: 8
+        BodyText {
             x: 34
             width: parent.width * 0.38
             anchors.verticalCenter: parent.verticalCenter
             text: row.modelData.name
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         Text {
@@ -59,29 +48,22 @@ Flickable {
             font.pixelSize: Theme.fontCaption + 1
             elide: Text.ElideMiddle
         }
-        OpenArea {
-            id: rowMouse
-            anchors.fill: parent
-            itemKey: row.modelData.path
-            touch: rowTouch
-            TouchPress { id: rowTouch; inFlickable: true }
-            onActivated: Ops.open([row.modelData.path])
-            onContextRequested: p => {
-                const path = row.modelData.path
-                const location = row.modelData.location
-                const favorite = Places.allFavorites([path])
-                page.tab.menus.open([
-                    { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
-                    { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
-                    { separator: true },
-                    favorite
-                        ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], false) }
-                        : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], true) },
-                    { key: "file.share", get text() { return qsTr("&Share") }, icon: "document-share", action: () => Ops.share([path]) },
-                    { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
-                    { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
-                ], p.x, p.y)
-            }
+        onActivated: Ops.open([row.modelData.path])
+        onContextRequested: p => {
+            const path = row.modelData.path
+            const location = row.modelData.location
+            const favorite = Places.allFavorites([path])
+            page.tab.menus.open([
+                { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
+                { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
+                { separator: true },
+                favorite
+                    ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], false) }
+                    : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], true) },
+                { key: "file.share", get text() { return qsTr("&Share") }, icon: "document-share", action: () => Ops.share([path]) },
+                { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
+                { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
+            ], p.x, p.y)
         }
     }
 
@@ -92,10 +74,8 @@ Flickable {
         width: page.width - 48
         spacing: 8
 
-        Text {
+        BodyText {
             text: qsTr("Quick access")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             bottomPadding: 4
         }
@@ -104,104 +84,70 @@ Flickable {
             spacing: 4
             Repeater {
                 model: Places.quickAccess
-                delegate: Fill {
+                delegate: PlaceTile {
                     id: tile
-                    required property var modelData
-                    width: 220
                     height: 64
-                    radius: Theme.radius
-                    color: tileMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                    Accessible.role: Accessible.ListItem
-                    Accessible.name: tile.modelData.name
-                    Icon {
-                        x: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        size: 40
-                        source: Theme.fileIcons + encodeURIComponent(tile.modelData.icon)
-                    }
                     Column {
                         x: 60
                         anchors.verticalCenter: parent.verticalCenter
                         width: parent.width - 66
-                        Text {
+                        BodyText {
                             width: parent.width
                             text: tile.modelData.name
-                            color: Theme.text
-                            font.pixelSize: Theme.fontBody
                             elide: Text.ElideRight
                         }
-                        Text {
+                        CaptionText {
                             width: parent.width
                             text: qsTr("Pinned")
-                            color: Theme.textSecondary
-                            font.pixelSize: Theme.fontCaption
                         }
                     }
-                    OpenArea {
-                        id: tileMouse
-                        anchors.fill: parent
-                        itemKey: tile.modelData.path
-                        touch: tileTouch
-                        TouchPress { id: tileTouch; inFlickable: true }
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                        onMiddleClicked: page.tab.openInNewTab(tile.modelData.path)
-                        onActivated: page.tab.navigate(tile.modelData.path)
-                        onContextRequested: p => {
-                            const path = tile.modelData.path
-                            page.tab.menus.open([
-                                { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
-                                { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
-                                { separator: true },
-                                { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
-                                { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
-                            ], p.x, p.y)
-                        }
+                    acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                    onMiddleClicked: page.tab.openInNewTab(tile.modelData.path)
+                    onActivated: page.tab.navigate(tile.modelData.path)
+                    onContextRequested: p => {
+                        const path = tile.modelData.path
+                        page.tab.menus.open([
+                            { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
+                            { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
+                            { separator: true },
+                            { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
+                            { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
+                        ], p.x, p.y)
                     }
-                    DropArea {
-                        anchors.fill: parent
-                        onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
-                        onDropped: drop => {
-                            const act = Ops.dropActionFromModifiers()
-                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, act)
-                            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
-                        }
+                    FileDrop {
+                        operations: Ops
+                        destination: tile.modelData.path
                     }
                 }
             }
         }
 
-        Text {
+        BodyText {
             text: qsTr("Favorites")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             topPadding: 20
             bottomPadding: 4
         }
-        Text {
+        BodyText {
             visible: page.favorites.length === 0
             text: qsTr("After you've added some files to Favorites, we'll show them here.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
         Repeater {
             model: page.favorites
             delegate: FileRow {}
         }
 
-        Text {
+        BodyText {
             text: qsTr("Recent")
-            color: Theme.text
-            font.pixelSize: Theme.fontBody
             font.weight: Font.DemiBold
             topPadding: 20
             bottomPadding: 4
         }
-        Text {
+        BodyText {
             visible: page.recent.length === 0
             text: qsTr("Files you've opened recently will show up here.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
         }
         Repeater {
             model: page.recent

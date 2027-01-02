@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "command_parse.h"
+#include "util.h"
 
 #include "security_policy.h"
 
@@ -12,11 +13,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-static bool starts_with(const char *text, const char *prefix)
-{
-    return strncmp(text, prefix, strlen(prefix)) == 0;
-}
 
 static const char *skip_ws(const char *p)
 {
@@ -31,9 +27,6 @@ static const char *skip_ws(const char *p)
 static bool next_token(const char **cursor, char *out, size_t out_size)
 {
     const char *p = skip_ws(*cursor);
-    if (!*p) {
-        return false;
-    }
     const char *start = p;
     while (*p && !isspace((unsigned char)*p)) {
         ++p;
@@ -51,10 +44,7 @@ static bool next_token(const char **cursor, char *out, size_t out_size)
 // Parse the next whitespace-delimited signed 32-bit decimal integer.
 static bool next_int(const char **cursor, int *out)
 {
-    const char *p = skip_ws(*cursor);
-    if (!*p) {
-        return false;
-    }
+    const char *p = *cursor;
     char *end = NULL;
     errno = 0;
     const long v = strtol(p, &end, 10);
@@ -97,10 +87,7 @@ static bool next_desktop(const char **cursor, int *index, uint64_t *id)
 // Parse the next whitespace-delimited finite float.
 static bool next_float(const char **cursor, float *out)
 {
-    const char *p = skip_ws(*cursor);
-    if (!*p) {
-        return false;
-    }
+    const char *p = *cursor;
     char *end = NULL;
     errno = 0;
     const float v = strtof(p, &end);
@@ -110,20 +97,6 @@ static bool next_float(const char **cursor, float *out)
     *out = v;
     *cursor = end;
     return true;
-}
-
-static int hex_digit(char c)
-{
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return 10 + (c - 'a');
-    }
-    if (c >= 'A' && c <= 'F') {
-        return 10 + (c - 'A');
-    }
-    return -1;
 }
 
 enum vela_command_line_status vela_command_next_line(char *buffer, size_t length, size_t *used, const char **line_out)
@@ -147,14 +120,16 @@ enum vela_command_line_status vela_command_next_line(char *buffer, size_t length
     return VELA_COMMAND_LINE_OK;
 }
 
-bool vela_command_parse_color(const char *text, struct vela_command_color *color)
+// An opaque sRGB color, #rrggbb.
+static bool next_color(const char **cursor, struct vela_command_color *color)
 {
-    if (!text || text[0] != '#' || strlen(text) != 7) {
+    char text[8];
+    if (!next_token(cursor, text, sizeof(text)) || text[0] != '#' || strlen(text) != 7) {
         return false;
     }
     unsigned rgb = 0;
     for (int i = 1; i < 7; ++i) {
-        const int digit = hex_digit(text[i]);
+        const int digit = vela_hex_digit(text[i]);
         if (digit < 0) {
             return false;
         }
@@ -169,118 +144,89 @@ bool vela_command_parse_color(const char *text, struct vela_command_color *color
     return true;
 }
 
-bool vela_command_parse_int(const char *text, int *out)
+static bool parse_int(const char *text, int *out)
 {
-    if (!text) {
-        return false;
-    }
-    const char *cursor = text;
-    int value = 0;
-    if (!next_int(&cursor, &value)) {
-        return false;
-    }
-    if (*skip_ws(cursor) != '\0') {
+    int value;
+    if (!next_int(&text, &value) || *skip_ws(text)) {
         return false;
     }
     *out = value;
     return true;
 }
 
-enum vela_command_toggle vela_command_parse_toggle(const char *text)
+// Indexed by the corresponding enum. Unlisted words use index zero.
+static int lookup(const char *text, const char *const *names, size_t count)
 {
-    if (!text) {
-        return VELA_COMMAND_TOGGLE_OFF;
-    }
-    if (strcmp(text, "toggle") == 0) {
-        return VELA_COMMAND_TOGGLE_FLIP;
-    }
-    if (strcmp(text, "on") == 0) {
-        return VELA_COMMAND_TOGGLE_ON;
-    }
-    return VELA_COMMAND_TOGGLE_OFF;
-}
-
-bool vela_command_parse_caffeine(const char *arg, struct vela_caffeine_request *out)
-{
-    *out = (struct vela_caffeine_request) { .action = VELA_CAFFEINE_INVALID, .minutes = 0.0 };
-    if (!arg) {
-        return false;
-    }
-    if (starts_with(arg, "on ")) {
-        const char *value = arg + 3;
-        char *end = NULL;
-        errno = 0;
-        const double minutes = strtod(value, &end);
-        if (end == value || *end != '\0' || errno == ERANGE || !isfinite(minutes) || minutes <= 0.0
-            || minutes > VELA_COMMAND_CAFFEINE_MAX_MINUTES) {
-            return false;
+    for (size_t i = 1; i < count; ++i) {
+        if (names[i] && strcmp(text, names[i]) == 0) {
+            return (int)i;
         }
-        out->action = VELA_CAFFEINE_ON_FOR;
-        out->minutes = minutes;
-        return true;
     }
-    if (strcmp(arg, "on") == 0) {
-        out->action = VELA_CAFFEINE_ON;
-        return true;
-    }
-    if (strcmp(arg, "off") == 0) {
-        out->action = VELA_CAFFEINE_OFF;
-        return true;
-    }
-    if (strcmp(arg, "toggle") == 0) {
-        out->action = VELA_CAFFEINE_TOGGLE;
-        return true;
-    }
-    return false;
+    return 0;
 }
 
-bool vela_command_parse_mica(const char *arguments, struct vela_mica_args *out)
+// A finite number with no trailing whitespace, unlike next_float().
+static bool parse_double(const char *text, double *out)
 {
-    if (!arguments) {
+    char *end;
+    errno = 0;
+    double value = strtod(text, &end);
+    if (end == text || *end || errno == ERANGE || !isfinite(value)) {
         return false;
     }
-    const char *cursor = arguments;
-    char active_text[16];
-    char inactive_text[16];
-    struct vela_command_color active = { 0 };
-    struct vela_command_color inactive = { 0 };
-    if (!next_token(&cursor, active_text, sizeof(active_text))
-        || !next_token(&cursor, inactive_text, sizeof(inactive_text)) || !vela_command_parse_color(active_text, &active)
-        || !vela_command_parse_color(inactive_text, &inactive)) {
-        return false;
-    }
-    out->active = active;
-    out->inactive = inactive;
+    *out = value;
     return true;
 }
 
-bool vela_command_parse_theme(const char *arguments, struct vela_theme_args *out)
+static bool parse_caffeine(const char *arg, struct vela_caffeine_request *out)
 {
-    *out = (struct vela_theme_args) { 0 };
-    if (!arguments) {
+    static const char *const actions[] = {
+        [VELA_CAFFEINE_ON] = "on",
+        [VELA_CAFFEINE_OFF] = "off",
+        [VELA_CAFFEINE_TOGGLE] = "toggle",
+    };
+    *out = (struct vela_caffeine_request) { .action = VELA_CAFFEINE_INVALID };
+    if (!vela_starts_with(arg, "on ")) {
+        out->action = lookup(arg, actions, sizeof(actions) / sizeof(actions[0]));
+        return out->action != VELA_CAFFEINE_INVALID;
+    }
+    double minutes;
+    if (!parse_double(arg + 3, &minutes) || minutes <= 0.0 || minutes > VELA_COMMAND_CAFFEINE_MAX_MINUTES) {
         return false;
     }
+    out->action = VELA_CAFFEINE_ON_FOR;
+    out->minutes = minutes;
+    return true;
+}
+
+static bool parse_mica(const char *arguments, struct vela_mica_args *out)
+{
+    struct vela_mica_args colors;
+    if (!next_color(&arguments, &colors.active) || !next_color(&arguments, &colors.inactive)) {
+        return false;
+    }
+    *out = colors;
+    return true;
+}
+
+static bool parse_theme(const char *arguments, struct vela_theme_args *out)
+{
+    *out = (struct vela_theme_args) { 0 };
     const char *cursor = arguments;
     char shell_mode[16];
     char app_mode[16];
-    char accent_text[16];
     if (!next_token(&cursor, shell_mode, sizeof(shell_mode)) || !next_token(&cursor, app_mode, sizeof(app_mode))) {
         return false;
     }
     out->shell_light = strcmp(shell_mode, "light") == 0;
     out->apps_light = strcmp(app_mode, "light") == 0;
-    if (next_token(&cursor, accent_text, sizeof(accent_text)) && vela_command_parse_color(accent_text, &out->accent)) {
-        out->has_accent = true;
-    }
+    out->has_accent = next_color(&cursor, &out->accent);
     return true;
 }
 
-bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_args *out)
+static bool parse_blur_look(const char *arguments, struct vela_blur_look_args *out)
 {
     *out = (struct vela_blur_look_args) { 0 };
-    if (!arguments) {
-        return false;
-    }
     const char *cursor = arguments;
     int glass = 0;
     if (!next_token(&cursor, out->scope, sizeof(out->scope)) || !next_float(&cursor, &out->saturation)
@@ -291,128 +237,96 @@ bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_a
     return true;
 }
 
-bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_args *out)
+static bool parse_workspace(const char *arguments, struct vela_workspace_args *out)
 {
+    static const char *const verbs[] = {
+        [VELA_WORKSPACE_SWITCH] = "switch",
+        [VELA_WORKSPACE_NEW] = "new",
+        [VELA_WORKSPACE_CLOSE] = "close",
+        [VELA_WORKSPACE_RENAME] = "rename",
+        [VELA_WORKSPACE_MOVE] = "move",
+    };
     *out = (struct vela_workspace_args) { .verb = VELA_WORKSPACE_INVALID, .a = -1, .b = -1 };
-    if (!arguments) {
+    char word[16];
+    if (!next_token(&arguments, word, sizeof(word))) {
         return false;
     }
-    const char *cursor = arguments;
-    char verb[16];
-    if (!next_token(&cursor, verb, sizeof(verb))) {
+    enum vela_workspace_verb verb = lookup(word, verbs, sizeof(verbs) / sizeof(verbs[0]));
+    if (verb == VELA_WORKSPACE_NEW) {
+        out->switch_to_new = strcmp(skip_ws(arguments), "switch") == 0;
+    } else if (verb == VELA_WORKSPACE_INVALID || !next_desktop(&arguments, &out->a, &out->id)) {
+        return false;
+    } else if (verb == VELA_WORKSPACE_RENAME) {
+        out->name = skip_ws(arguments);
+    } else if (verb == VELA_WORKSPACE_MOVE && out->id) {
+        char direction[8];
+        if (!next_token(&arguments, direction, sizeof(direction)) || *skip_ws(arguments)) {
+            return false;
+        }
+        if (strcmp(direction, "left") == 0) {
+            out->b = -1;
+        } else if (strcmp(direction, "right") == 0) {
+            out->b = 1;
+        } else {
+            return false;
+        }
+    } else if (verb == VELA_WORKSPACE_MOVE) {
+        if (!next_int(&arguments, &out->b)) {
+            return false;
+        }
+    } else if (out->id && *skip_ws(arguments)) {
         return false;
     }
-    const char *rest = skip_ws(cursor);
-    if (strcmp(verb, "switch") == 0) {
-        const char *p = rest;
-        if (!next_desktop(&p, &out->a, &out->id) || (out->id && *skip_ws(p))) {
-            return false;
-        }
-        out->verb = VELA_WORKSPACE_SWITCH;
-        return true;
-    }
-    if (strcmp(verb, "new") == 0) {
-        out->verb = VELA_WORKSPACE_NEW;
-        out->switch_to_new = strcmp(rest, "switch") == 0;
-        return true;
-    }
-    if (strcmp(verb, "close") == 0) {
-        const char *p = rest;
-        if (!next_desktop(&p, &out->a, &out->id) || (out->id && *skip_ws(p))) {
-            return false;
-        }
-        out->verb = VELA_WORKSPACE_CLOSE;
-        return true;
-    }
-    if (strcmp(verb, "rename") == 0) {
-        const char *p = rest;
-        if (!next_desktop(&p, &out->a, &out->id)) {
-            return false;
-        }
-        out->verb = VELA_WORKSPACE_RENAME;
-        out->name = skip_ws(p);
-        return true;
-    }
-    if (strcmp(verb, "move") == 0) {
-        const char *p = rest;
-        if (!next_desktop(&p, &out->a, &out->id)) {
-            return false;
-        }
-        if (out->id) {
-            char direction[8];
-            if (!next_token(&p, direction, sizeof(direction)) || *skip_ws(p)) {
-                return false;
-            }
-            if (strcmp(direction, "left") == 0) {
-                out->b = -1;
-            } else if (strcmp(direction, "right") == 0) {
-                out->b = 1;
-            } else {
-                return false;
-            }
-        } else if (!next_int(&p, &out->b)) {
-            return false;
-        }
-        out->verb = VELA_WORKSPACE_MOVE;
-        return true;
-    }
-    return false;
+    out->verb = verb;
+    return true;
 }
 
-bool vela_command_parse_brightness(const char *arguments, struct vela_brightness_args *out)
+static bool parse_brightness(const char *arguments, struct vela_brightness_args *out)
 {
     *out = (struct vela_brightness_args) { 0 };
-    if (!arguments) {
-        return false;
-    }
     const char *space = strrchr(arguments, ' ');
     if (!space || space == arguments || (size_t)(space - arguments) >= sizeof(out->output)) {
         return false;
     }
-    char *end = NULL;
-    errno = 0;
-    const double value = strtod(space + 1, &end);
-    if (end == space + 1 || *end != '\0' || errno == ERANGE || !isfinite(value)) {
+    if (!parse_double(space + 1, &out->value)) {
         return false;
     }
     memcpy(out->output, arguments, (size_t)(space - arguments));
-    out->output[space - arguments] = '\0';
-    out->value = value;
     return true;
 }
 
-bool vela_command_parse_window_action(const char *action, struct vela_window_action_args *out)
+static void parse_window_action(const char *action, struct vela_window_action_args *out)
 {
-    *out = (struct vela_window_action_args) { .kind = VELA_WINDOW_ACTION_UNKNOWN };
-    if (!action) {
-        return false;
+    static const char *const names[] = {
+        [VELA_WINDOW_ACTION_ACTIVATE] = "activate",
+        [VELA_WINDOW_ACTION_RESTORE] = "restore",
+        [VELA_WINDOW_ACTION_MINIMIZE] = "minimize",
+        [VELA_WINDOW_ACTION_MAXIMIZE] = "maximize",
+        [VELA_WINDOW_ACTION_CLOSE] = "close",
+        [VELA_WINDOW_ACTION_MOVE] = "move",
+        [VELA_WINDOW_ACTION_RESIZE] = "resize",
+        [VELA_WINDOW_ACTION_SNAP_LEFT] = "snap-left",
+        [VELA_WINDOW_ACTION_SNAP_RIGHT] = "snap-right",
+        [VELA_WINDOW_ACTION_ACTIVATE_GROUP] = "activate-group",
+        [VELA_WINDOW_ACTION_MOVE_TO_NEW] = "move-to-new",
+        [VELA_WINDOW_ACTION_STICKY] = "sticky",
+        [VELA_WINDOW_ACTION_UNSTICKY] = "unsticky",
+        [VELA_WINDOW_ACTION_APP_STICKY] = "app-sticky",
+        [VELA_WINDOW_ACTION_APP_UNSTICKY] = "app-unsticky",
+        [VELA_WINDOW_ACTION_END_TASK] = "end-task",
+    };
+    out->kind = lookup(action, names, sizeof(names) / sizeof(names[0]));
+    if (out->kind != VELA_WINDOW_ACTION_UNKNOWN) {
+        return;
     }
-    if (strcmp(action, "activate") == 0) {
-        out->kind = VELA_WINDOW_ACTION_ACTIVATE;
-    } else if (strcmp(action, "restore") == 0) {
-        out->kind = VELA_WINDOW_ACTION_RESTORE;
-    } else if (strcmp(action, "minimize") == 0) {
-        out->kind = VELA_WINDOW_ACTION_MINIMIZE;
-    } else if (strcmp(action, "maximize") == 0) {
-        out->kind = VELA_WINDOW_ACTION_MAXIMIZE;
-    } else if (strcmp(action, "close") == 0) {
-        out->kind = VELA_WINDOW_ACTION_CLOSE;
-    } else if (strcmp(action, "move") == 0) {
-        out->kind = VELA_WINDOW_ACTION_MOVE;
-    } else if (strcmp(action, "resize") == 0) {
-        out->kind = VELA_WINDOW_ACTION_RESIZE;
-    } else if (strcmp(action, "snap-left") == 0) {
-        out->kind = VELA_WINDOW_ACTION_SNAP_LEFT;
-    } else if (strcmp(action, "snap-right") == 0) {
-        out->kind = VELA_WINDOW_ACTION_SNAP_RIGHT;
-    } else if (starts_with(action, "snap ")) {
+    if (vela_starts_with(action, "snap ")) {
         const char *cursor = action + 5;
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         if (!next_int(&cursor, &x0) || !next_int(&cursor, &y0) || !next_int(&cursor, &x1) || !next_int(&cursor, &y1)) {
-            return false;
+            return;
         }
         if (x0 < 0 || y0 < 0 || x1 > 12 || y1 > 12 || x1 <= x0 || y1 <= y0) {
-            return false;
+            return;
         }
         out->kind = VELA_WINDOW_ACTION_SNAP;
         out->snap_x0 = x0;
@@ -426,38 +340,17 @@ bool vela_command_parse_window_action(const char *action, struct vela_window_act
                 out->has_origin = true;
             }
         }
-    } else if (strcmp(action, "activate-group") == 0) {
-        out->kind = VELA_WINDOW_ACTION_ACTIVATE_GROUP;
-    } else if (starts_with(action, "move-to ")) {
+    } else if (vela_starts_with(action, "move-to ")) {
         const char *p = action + 8;
-        if (!next_desktop(&p, &out->workspace, &out->workspace_id) || *skip_ws(p)) {
-            return false;
+        if (next_desktop(&p, &out->workspace, &out->workspace_id) && !*skip_ws(p)) {
+            out->kind = VELA_WINDOW_ACTION_MOVE_TO;
         }
-        out->kind = VELA_WINDOW_ACTION_MOVE_TO;
-    } else if (strcmp(action, "move-to-new") == 0) {
-        out->kind = VELA_WINDOW_ACTION_MOVE_TO_NEW;
-    } else if (strcmp(action, "sticky") == 0) {
-        out->kind = VELA_WINDOW_ACTION_STICKY;
-    } else if (strcmp(action, "unsticky") == 0) {
-        out->kind = VELA_WINDOW_ACTION_UNSTICKY;
-    } else if (strcmp(action, "app-sticky") == 0) {
-        out->kind = VELA_WINDOW_ACTION_APP_STICKY;
-    } else if (strcmp(action, "app-unsticky") == 0) {
-        out->kind = VELA_WINDOW_ACTION_APP_UNSTICKY;
-    } else if (strcmp(action, "end-task") == 0) {
-        out->kind = VELA_WINDOW_ACTION_END_TASK;
-    } else {
-        return false;
     }
-    return true;
 }
 
-bool vela_command_parse_window(const char *arguments, struct vela_window_args *out)
+static bool parse_window(const char *arguments, struct vela_window_args *out)
 {
     *out = (struct vela_window_args) { 0 };
-    if (!arguments) {
-        return false;
-    }
     const char *space = strchr(arguments, ' ');
     if (!space) {
         return false;
@@ -466,7 +359,7 @@ bool vela_command_parse_window(const char *arguments, struct vela_window_args *o
     out->id_length = (size_t)(space - arguments);
     out->active = out->id_length == 6 && strncmp(out->id, "active", 6) == 0;
     out->action = space + 1;
-    (void)vela_command_parse_window_action(out->action, &out->parsed_action);
+    parse_window_action(out->action, &out->parsed_action);
     return true;
 }
 
@@ -479,31 +372,23 @@ bool vela_command_parse_window(const char *arguments, struct vela_window_args *o
 static int test_input_words(const char *text, char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME])
 {
     int count = 0;
-    while (*text) {
-        const char *end = strchr(text, ' ');
-        size_t length = end ? (size_t)(end - text) : strlen(text);
+    for (;;) {
+        size_t length = strcspn(text, " ");
         if (length == 0 || length >= VELA_TEST_INPUT_NAME || count == TEST_INPUT_WORDS) {
             return -1;
         }
         memcpy(words[count], text, length);
         words[count][length] = '\0';
         ++count;
-        text += length;
-        if (*text == ' ') {
-            ++text;
-            if (!*text) {
-                return -1; // a trailing space
-            }
+        if (!text[length]) {
+            return count;
         }
+        text += length + 1;
     }
-    return count;
 }
 
 static bool test_input_name(const char *name)
 {
-    if (!*name) {
-        return false;
-    }
     for (const char *c = name; *c; ++c) {
         if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_') {
             return false;
@@ -543,10 +428,8 @@ bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_
 
 static bool test_input_number(const char *text, double min, double max, double *out)
 {
-    char *end = NULL;
-    errno = 0;
-    double value = strtod(text, &end);
-    if (end == text || *end || errno == ERANGE || !isfinite(value) || value < min || value > max) {
+    double value;
+    if (!parse_double(text, &value) || value < min || value > max) {
         return false;
     }
     *out = value;
@@ -597,20 +480,16 @@ static bool parse_test_touch(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME],
 static bool parse_test_pen(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME], int count, struct vela_test_input *out)
 {
     const char *verb = words[1];
-    static const struct {
-        const char *word;
-        enum vela_test_input_verb verb;
-    } bare[] = {
-        { "remove", VELA_TEST_INPUT_REMOVE },
-        { "out", VELA_TEST_INPUT_OUT },
-        { "down", VELA_TEST_INPUT_TIP },
-        { "up", VELA_TEST_INPUT_UP },
+    static const char *const bare[] = {
+        [VELA_TEST_INPUT_REMOVE] = "remove",
+        [VELA_TEST_INPUT_OUT] = "out",
+        [VELA_TEST_INPUT_TIP] = "down",
+        [VELA_TEST_INPUT_UP] = "up",
     };
-    for (size_t i = 0; i < sizeof(bare) / sizeof(bare[0]); ++i) {
-        if (strcmp(verb, bare[i].word) == 0) {
-            out->verb = bare[i].verb;
-            return count == 2;
-        }
+    int match = lookup(verb, bare, sizeof(bare) / sizeof(bare[0]));
+    if (match) {
+        out->verb = match;
+        return count == 2;
     }
     if ((strcmp(verb, "in") == 0 || strcmp(verb, "move") == 0) && count == 4) {
         out->verb = strcmp(verb, "in") == 0 ? VELA_TEST_INPUT_IN : VELA_TEST_INPUT_MOVE;
@@ -634,17 +513,19 @@ static bool parse_test_pen(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME], i
         out->eraser = strcmp(words[2], "eraser") == 0;
         return out->eraser || strcmp(words[2], "pen") == 0;
     }
-    if (strcmp(verb, "pressure") == 0 && count == 3) {
-        out->verb = VELA_TEST_INPUT_PRESSURE;
-        return test_input_number(words[2], 0.0, 1.0, &out->value);
-    }
-    if (strcmp(verb, "distance") == 0 && count == 3) {
-        out->verb = VELA_TEST_INPUT_DISTANCE;
-        return test_input_number(words[2], 0.0, 1.0, &out->value);
-    }
-    if (strcmp(verb, "rotation") == 0 && count == 3) {
-        out->verb = VELA_TEST_INPUT_ROTATION;
-        return test_input_number(words[2], 0.0, 360.0, &out->value);
+    static const char *const axes[] = {
+        [VELA_TEST_INPUT_PRESSURE] = "pressure",
+        [VELA_TEST_INPUT_DISTANCE] = "distance",
+        [VELA_TEST_INPUT_ROTATION] = "rotation",
+    };
+    if (count == 3) {
+        int axis = lookup(verb, axes, sizeof(axes) / sizeof(axes[0]));
+        if (!axis) {
+            return false;
+        }
+        out->verb = axis;
+        double max = axis == VELA_TEST_INPUT_ROTATION ? 360.0 : 1.0;
+        return test_input_number(words[2], 0.0, max, &out->value);
     }
     if (strcmp(verb, "tilt") == 0 && count == 4) {
         out->verb = VELA_TEST_INPUT_TILT;
@@ -676,6 +557,24 @@ bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_
     return pen ? parse_test_pen(words, count, out) : parse_test_touch(words, count, out);
 }
 
+// Only matched prefixes reach here. The argument can be empty, never NULL.
+static bool parse_arguments(const char *arg, struct vela_command_parsed *out)
+{
+    switch (out->kind) {
+    case VELA_CMD_CAFFEINE:
+    case VELA_CMD_CAFFEINE_SET: return parse_caffeine(arg, &out->data.caffeine);
+    case VELA_CMD_ALLOW_ACTIVATION: return parse_int(arg, &out->data.pid) && out->data.pid > 1;
+    case VELA_CMD_MICA: return parse_mica(arg, &out->data.mica);
+    case VELA_CMD_THEME: return parse_theme(arg, &out->data.theme);
+    case VELA_CMD_BLUR_LOOK: return parse_blur_look(arg, &out->data.blur_look);
+    case VELA_CMD_BRIGHTNESS: return parse_brightness(arg, &out->data.brightness);
+    case VELA_CMD_WORKSPACE: return parse_workspace(arg, &out->data.workspace);
+    case VELA_CMD_SWITCHER_PICK: return parse_int(arg, &out->data.index);
+    case VELA_CMD_WINDOW: return parse_window(arg, &out->data.window);
+    default: return false;
+    }
+}
+
 enum vela_command_kind vela_command_parse_line(const char *line, struct vela_command_parsed *out)
 {
     *out = (struct vela_command_parsed) { .kind = VELA_CMD_EMPTY, .valid = false };
@@ -684,138 +583,79 @@ enum vela_command_kind vela_command_parse_line(const char *line, struct vela_com
     }
     out->test_only = vela_command_test_only(line);
 
-    if (starts_with(line, "watch ")) {
-        out->kind = VELA_CMD_WATCH;
-        out->data.text = line + 6;
+    // A trailing space is part of each prefix. Match complete queries
+    // (notably "caffeine status") before parsing structured arguments.
+    static const struct {
+        const char *name;
+        enum vela_command_kind kind;
+        enum { EXACT, TEXT, TOGGLE, FLAG, ARGS, TOUCH, PEN } match;
+    } commands[] = {
+        { "watch ", VELA_CMD_WATCH, TEXT },
+        { "brightness-live ", VELA_CMD_BRIGHTNESS_LIVE, FLAG },
+        { "test-title-line-box ", VELA_CMD_TEST_TITLE_LINE_BOX, FLAG },
+        { "test-power ", VELA_CMD_TEST_POWER, FLAG },
+        { "modifiers", VELA_CMD_QUERY_MODIFIERS, EXACT },
+        { "workspaces", VELA_CMD_QUERY_WORKSPACES, EXACT },
+        { "window-rects", VELA_CMD_QUERY_WINDOW_RECTS, EXACT },
+        { "state", VELA_CMD_QUERY_STATE, EXACT },
+        { "scanout-policy", VELA_CMD_QUERY_SCANOUT_POLICY, EXACT },
+        { "brightness", VELA_CMD_QUERY_BRIGHTNESS, EXACT },
+        { "lock-state", VELA_CMD_QUERY_LOCK_STATE, EXACT },
+        { "caffeine status", VELA_CMD_QUERY_CAFFEINE_STATUS, EXACT },
+        { "accessibility", VELA_CMD_QUERY_ACCESSIBILITY, EXACT },
+        { "logout", VELA_CMD_LOGOUT, EXACT },
+        { "paste", VELA_CMD_PASTE, EXACT },
+        { "brightness-probe ", VELA_CMD_BRIGHTNESS_PROBE, TEXT },
+        { "reload-cursor", VELA_CMD_RELOAD_CURSOR, EXACT },
+        { "reload-icons", VELA_CMD_RELOAD_ICONS, EXACT },
+        { "reload-font", VELA_CMD_RELOAD_FONT, EXACT },
+        { "reload-config", VELA_CMD_RELOAD_CONFIG, EXACT },
+        { "night-light ", VELA_CMD_NIGHT_LIGHT, TOGGLE },
+        { "color-filter ", VELA_CMD_COLOR_FILTER, TOGGLE },
+        { "magnifier ", VELA_CMD_MAGNIFIER, TOGGLE },
+        { "sticky-keys ", VELA_CMD_STICKY_KEYS, TOGGLE },
+        { "test-shell ", VELA_CMD_TEST_SHELL, TEXT },
+        { "test-output ", VELA_CMD_TEST_OUTPUT, TEXT },
+        { "lock", VELA_CMD_LOCK, EXACT },
+        { "end-task ", VELA_CMD_END_TASK, TEXT },
+        { "caffeine-set ", VELA_CMD_CAFFEINE_SET, ARGS },
+        { "allow-activation ", VELA_CMD_ALLOW_ACTIVATION, ARGS },
+        { "mica ", VELA_CMD_MICA, ARGS },
+        { "theme ", VELA_CMD_THEME, ARGS },
+        { "blur-look ", VELA_CMD_BLUR_LOOK, ARGS },
+        { "brightness ", VELA_CMD_BRIGHTNESS, ARGS },
+        { "workspace ", VELA_CMD_WORKSPACE, ARGS },
+        { "caffeine ", VELA_CMD_CAFFEINE, ARGS },
+        { "switcher-pick ", VELA_CMD_SWITCHER_PICK, ARGS },
+        { "test-touch ", VELA_CMD_TEST_INPUT, TOUCH },
+        { "test-pen ", VELA_CMD_TEST_INPUT, PEN },
+        { "window ", VELA_CMD_WINDOW, ARGS },
+    };
+    static const char *const toggles[] = {
+        [VELA_COMMAND_TOGGLE_ON] = "on",
+        [VELA_COMMAND_TOGGLE_FLIP] = "toggle",
+    };
+    for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        const char *name = commands[i].name;
+        if (*name != *line) continue;
+        if (commands[i].match == EXACT ? strcmp(line, name) != 0 : !vela_starts_with(line, name)) continue;
+        const char *arg = line + strlen(name);
+        if (commands[i].match == FLAG && strcmp(arg, "on") != 0 && strcmp(arg, "off") != 0) continue;
+        out->kind = commands[i].kind;
         out->valid = true;
-    } else if (strcmp(line, "brightness-live on") == 0 || strcmp(line, "brightness-live off") == 0) {
-        out->kind = VELA_CMD_BRIGHTNESS_LIVE;
-        out->data.flag = strcmp(line, "brightness-live on") == 0;
-        out->valid = true;
-    } else if (strcmp(line, "modifiers") == 0) {
-        out->kind = VELA_CMD_QUERY_MODIFIERS;
-        out->valid = true;
-    } else if (strcmp(line, "workspaces") == 0) {
-        out->kind = VELA_CMD_QUERY_WORKSPACES;
-        out->valid = true;
-    } else if (strcmp(line, "window-rects") == 0) {
-        out->kind = VELA_CMD_QUERY_WINDOW_RECTS;
-        out->valid = true;
-    } else if (strcmp(line, "state") == 0) {
-        out->kind = VELA_CMD_QUERY_STATE;
-        out->valid = true;
-    } else if (strcmp(line, "scanout-policy") == 0) {
-        out->kind = VELA_CMD_QUERY_SCANOUT_POLICY;
-        out->valid = true;
-    } else if (strcmp(line, "brightness") == 0) {
-        out->kind = VELA_CMD_QUERY_BRIGHTNESS;
-        out->valid = true;
-    } else if (strcmp(line, "lock-state") == 0) {
-        out->kind = VELA_CMD_QUERY_LOCK_STATE;
-        out->valid = true;
-    } else if (strcmp(line, "caffeine status") == 0) {
-        out->kind = VELA_CMD_QUERY_CAFFEINE_STATUS;
-        out->valid = true;
-    } else if (strcmp(line, "accessibility") == 0) {
-        out->kind = VELA_CMD_QUERY_ACCESSIBILITY;
-        out->valid = true;
-    } else if (starts_with(line, "caffeine-set ")) {
-        out->kind = VELA_CMD_CAFFEINE_SET;
-        out->valid = vela_command_parse_caffeine(line + 13, &out->data.caffeine);
-    } else if (starts_with(line, "allow-activation ")) {
-        out->kind = VELA_CMD_ALLOW_ACTIVATION;
-        out->valid = vela_command_parse_int(line + 17, &out->data.pid) && out->data.pid > 1;
-    } else if (strcmp(line, "logout") == 0) {
-        out->kind = VELA_CMD_LOGOUT;
-        out->valid = true;
-    } else if (starts_with(line, "mica ")) {
-        out->kind = VELA_CMD_MICA;
-        out->valid = vela_command_parse_mica(line + 5, &out->data.mica);
-    } else if (starts_with(line, "theme ")) {
-        out->kind = VELA_CMD_THEME;
-        out->valid = vela_command_parse_theme(line + 6, &out->data.theme);
-    } else if (starts_with(line, "blur-look ")) {
-        out->kind = VELA_CMD_BLUR_LOOK;
-        out->valid = vela_command_parse_blur_look(line + 10, &out->data.blur_look);
-    } else if (strcmp(line, "paste") == 0) {
-        out->kind = VELA_CMD_PASTE;
-        out->valid = true;
-    } else if (starts_with(line, "brightness-probe ")) {
-        out->kind = VELA_CMD_BRIGHTNESS_PROBE;
-        out->data.text = line + 17;
-        out->valid = true;
-    } else if (starts_with(line, "brightness ")) {
-        out->kind = VELA_CMD_BRIGHTNESS;
-        out->valid = vela_command_parse_brightness(line + 11, &out->data.brightness);
-    } else if (strcmp(line, "reload-cursor") == 0) {
-        out->kind = VELA_CMD_RELOAD_CURSOR;
-        out->valid = true;
-    } else if (strcmp(line, "reload-icons") == 0) {
-        out->kind = VELA_CMD_RELOAD_ICONS;
-        out->valid = true;
-    } else if (strcmp(line, "reload-font") == 0) {
-        out->kind = VELA_CMD_RELOAD_FONT;
-        out->valid = true;
-    } else if (starts_with(line, "workspace ")) {
-        out->kind = VELA_CMD_WORKSPACE;
-        out->valid = vela_command_parse_workspace(line + 10, &out->data.workspace);
-    } else if (strcmp(line, "reload-config") == 0) {
-        out->kind = VELA_CMD_RELOAD_CONFIG;
-        out->valid = true;
-    } else if (starts_with(line, "night-light ")) {
-        out->kind = VELA_CMD_NIGHT_LIGHT;
-        out->data.toggle = vela_command_parse_toggle(line + 12);
-        out->valid = true;
-    } else if (starts_with(line, "color-filter ")) {
-        out->kind = VELA_CMD_COLOR_FILTER;
-        out->data.toggle = vela_command_parse_toggle(line + 13);
-        out->valid = true;
-    } else if (starts_with(line, "magnifier ")) {
-        out->kind = VELA_CMD_MAGNIFIER;
-        out->data.toggle = vela_command_parse_toggle(line + 10);
-        out->valid = true;
-    } else if (starts_with(line, "sticky-keys ")) {
-        out->kind = VELA_CMD_STICKY_KEYS;
-        out->data.toggle = vela_command_parse_toggle(line + 12);
-        out->valid = true;
-    } else if (starts_with(line, "caffeine ")) {
-        out->kind = VELA_CMD_CAFFEINE;
-        out->valid = vela_command_parse_caffeine(line + 9, &out->data.caffeine);
-    } else if (starts_with(line, "switcher-pick ")) {
-        out->kind = VELA_CMD_SWITCHER_PICK;
-        out->valid = vela_command_parse_int(line + 14, &out->data.index);
-    } else if (starts_with(line, "test-shell ")) {
-        out->kind = VELA_CMD_TEST_SHELL;
-        out->data.text = line + 11;
-        out->valid = true;
-    } else if (starts_with(line, "test-output ")) {
-        out->kind = VELA_CMD_TEST_OUTPUT;
-        out->data.text = line + 12;
-        out->valid = true;
-    } else if (starts_with(line, "test-touch ") || starts_with(line, "test-pen ")) {
-        const bool pen = starts_with(line, "test-pen ");
-        out->kind = VELA_CMD_TEST_INPUT;
-        out->valid = vela_command_parse_test_input(line + (pen ? 9 : 11), pen, &out->data.test_input);
-    } else if (strcmp(line, "test-title-line-box on") == 0 || strcmp(line, "test-title-line-box off") == 0) {
-        out->kind = VELA_CMD_TEST_TITLE_LINE_BOX;
-        out->data.flag = strcmp(line, "test-title-line-box on") == 0;
-        out->valid = true;
-    } else if (strcmp(line, "test-power off") == 0 || strcmp(line, "test-power on") == 0) {
-        out->kind = VELA_CMD_TEST_POWER;
-        out->data.flag = strcmp(line, "test-power on") == 0;
-        out->valid = true;
-    } else if (strcmp(line, "lock") == 0) {
-        out->kind = VELA_CMD_LOCK;
-        out->valid = true;
-    } else if (starts_with(line, "window ")) {
-        out->kind = VELA_CMD_WINDOW;
-        out->valid = vela_command_parse_window(line + 7, &out->data.window);
-    } else if (starts_with(line, "end-task ")) {
-        out->kind = VELA_CMD_END_TASK;
-        out->data.text = line + 9;
-        out->valid = true;
-    } else {
-        out->kind = VELA_CMD_UNKNOWN;
+        switch (commands[i].match) {
+        case EXACT: break;
+        case FLAG: out->data.flag = strcmp(arg, "on") == 0; break;
+        case TEXT: out->data.text = arg; break;
+        case TOGGLE: out->data.toggle = lookup(arg, toggles, sizeof(toggles) / sizeof(toggles[0])); break;
+        case ARGS: out->valid = parse_arguments(arg, out); break;
+        case TOUCH:
+        case PEN:
+            out->valid = vela_command_parse_test_input(arg, commands[i].match == PEN, &out->data.test_input);
+            break;
+        }
+        return out->kind;
     }
+    out->kind = VELA_CMD_UNKNOWN;
     return out->kind;
 }

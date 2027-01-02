@@ -238,11 +238,6 @@ QVariantList CustomShortcuts::items() const
     return m_items;
 }
 
-void CustomShortcuts::reload()
-{
-    loadFromDisk(true);
-}
-
 void CustomShortcuts::loadFromDisk(bool notify)
 {
     m_loaded = true;

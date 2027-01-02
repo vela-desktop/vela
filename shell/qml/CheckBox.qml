@@ -77,10 +77,8 @@ T.CheckBox {
         }
     }
 
-    contentItem: Text {
+    contentItem: BodyText {
         text: control.text
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
         verticalAlignment: Text.AlignVCenter
     }
 }

@@ -83,12 +83,10 @@
 // never changes them in its own environment, so they stay the fallbacks.
 static struct wlr_xcursor_manager *configured_cursor_manager(struct vela_cursor_config *chosen)
 {
-    char **files = NULL;
-    const int count = vela_kde_config_files(
-        &files, "kcminputrc", getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
+    struct vela_strings files = vela_kde_session_files("kcminputrc");
     vela_cursor_config_resolve(
-        chosen, (const char *const *)files, count, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
-    vela_kde_files_free(files, count);
+        chosen, (const char *const *)files.items, files.count, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    vela_strings_free(&files);
     const char *theme = chosen->theme[0] ? chosen->theme : NULL;
     const uint32_t size = (uint32_t)chosen->size;
     wlr_log(WLR_INFO, "Cursor: %s at %u", theme ? theme : "default", size);
@@ -228,10 +226,12 @@ static void load_super_numbers(struct vela_input *input, const struct vela_confi
 static void load_custom_shortcuts(struct vela_input *input)
 {
     char path[4096];
-    bool missing = !vela_custom_path(path, sizeof(path));
-    FILE *file = missing ? NULL : vela_config_open(path, &missing);
-    if (!file) {
-        if (!missing) {
+    struct vela_reader in = { .missing = true };
+    if (vela_custom_path(path, sizeof(path))) {
+        in = vela_reader_open(path);
+    }
+    if (!in.file) {
+        if (!in.missing) {
             wlr_log(WLR_ERROR, "Custom shortcuts: %s can't be read", path);
         }
         free(input->custom);
@@ -243,16 +243,11 @@ static void load_custom_shortcuts(struct vela_input *input)
     struct vela_custom_shortcut *custom = NULL;
     size_t count = 0;
     size_t capacity_items = 0;
-    char *line = NULL;
-    size_t capacity = 0;
-    ssize_t length = 0;
     int number = 0;
-    int read = 0;
-    while ((read = vela_read_line(file, &line, &capacity, &length)) > 0) {
+    while (vela_reader_next(&in)) {
         ++number;
-        while (length > 0 && line[length - 1] == '\n') {
-            line[--length] = '\0';
-        }
+        char *line = in.line;
+        ssize_t length = in.length;
         if (length == 0 || line[0] == '#') {
             continue;
         }
@@ -271,9 +266,7 @@ static void load_custom_shortcuts(struct vela_input *input)
         custom = vela_grow(custom, &capacity_items, count + 1, sizeof(*custom));
         custom[count++] = shortcut;
     }
-    free(line);
-    fclose(file);
-    if (read < 0) {
+    if (!vela_reader_finish(&in)) {
         wlr_log(WLR_ERROR, "Custom shortcuts: reading %s failed, the previous ones stay", path);
         free(custom);
         return;
@@ -352,7 +345,7 @@ static void handle_pointer_destroy(struct wl_listener *listener, void *data)
     struct vela_pointer *pointer = wl_container_of(listener, pointer, destroy);
     struct vela_input *input = pointer->input;
     if (pointer->device == input->swipe_device) {
-        finish_touchpad_swipe(input, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS), true);
+        finish_touchpad_swipe(input, vela_now_msec(), true);
     }
     pointer_destroy(pointer);
     load_pointer_settings(input); // one mouse less: the touchpad may turn back on
@@ -526,20 +519,20 @@ void vela_input_add_test_device(struct vela_input *input, struct wlr_input_devic
 
 static void handle_new_input(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, new_input);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_NEW_INPUT]);
     add_device(input, data);
 }
 
 static void handle_new_virtual_pointer(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, new_virtual_pointer);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_NEW_VIRTUAL_POINTER]);
     struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
     add_device(input, &event->new_pointer->pointer.base);
 }
 
 static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, new_virtual_keyboard);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_NEW_VIRTUAL_KEYBOARD]);
     struct wlr_virtual_keyboard_v1 *keyboard = data;
     add_device(input, &keyboard->keyboard.base);
 }
@@ -576,7 +569,7 @@ static void handle_constraint_destroy(struct wl_listener *listener, void *data)
 
 static void handle_new_constraint(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, new_constraint);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_NEW_CONSTRAINT]);
     struct wlr_pointer_constraint_v1 *wlr = data;
     struct vela_constraint *constraint = VELA_NEW(struct vela_constraint);
     constraint->input = input;
@@ -673,7 +666,7 @@ bool vela_input_shortcuts_inhibited(const struct vela_input *input)
 
 static void handle_motion(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, motion);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_MOTION]);
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_event *event = data;
     vela_lock_note_activity(server->lock);
@@ -702,7 +695,7 @@ static void handle_motion(struct wl_listener *listener, void *data)
 
 static void handle_motion_absolute(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, motion_absolute);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_MOTION_ABSOLUTE]);
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_absolute_event *event = data;
     vela_lock_note_activity(server->lock);
@@ -737,7 +730,7 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
 
 static void handle_button(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, button);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_BUTTON]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_button_event *event = data;
     // Merge buttons before deciding who owns a press. While another
@@ -773,7 +766,7 @@ static void handle_button(struct wl_listener *listener, void *data)
 
 static void handle_axis(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, axis);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_AXIS]);
     struct wlr_pointer_axis_event *event = data;
     vela_lock_note_activity(input->server->lock);
     // The mouse wheel: how many lines per notch (Settings > Mouse).
@@ -784,7 +777,7 @@ static void handle_axis(struct wl_listener *listener, void *data)
 
 static void handle_frame(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, frame);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_FRAME]);
     wlr_seat_pointer_notify_frame(input->server->seat);
 }
 
@@ -792,7 +785,7 @@ static void handle_frame(struct wl_listener *listener, void *data)
 
 static void handle_swipe_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, swipe_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_SWIPE_BEGIN]);
     struct vela_server *server = input->server;
     struct wlr_pointer_swipe_begin_event *event = data;
     vela_lock_note_activity(server->lock);
@@ -816,7 +809,7 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
 
 static void handle_swipe_update(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, swipe_update);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_SWIPE_UPDATE]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_swipe_update_event *event = data;
     if (input->swipe_device != &event->pointer->base) {
@@ -866,7 +859,7 @@ static void finish_touchpad_swipe(struct vela_input *input, uint32_t time_msec, 
 
 static void handle_swipe_end(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, swipe_end);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_SWIPE_END]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_swipe_end_event *event = data;
     if (input->swipe_device == &event->pointer->base) {
@@ -903,7 +896,7 @@ void vela_input_swipe_finish(
 // Pinch (zoom in apps) and hold: always to the apps.
 static void handle_pinch_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, pinch_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_PINCH_BEGIN]);
     struct wlr_pointer_pinch_begin_event *event = data;
     vela_lock_note_activity(input->server->lock);
     wlr_pointer_gestures_v1_send_pinch_begin(input->gestures, input->server->seat, event->time_msec, event->fingers);
@@ -911,7 +904,7 @@ static void handle_pinch_begin(struct wl_listener *listener, void *data)
 
 static void handle_pinch_update(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, pinch_update);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_PINCH_UPDATE]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_pinch_update_event *event = data;
     wlr_pointer_gestures_v1_send_pinch_update(input->gestures, input->server->seat, event->time_msec, event->dx,
@@ -920,7 +913,7 @@ static void handle_pinch_update(struct wl_listener *listener, void *data)
 
 static void handle_pinch_end(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, pinch_end);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_PINCH_END]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_pinch_end_event *event = data;
     wlr_pointer_gestures_v1_send_pinch_end(input->gestures, input->server->seat, event->time_msec, event->cancelled);
@@ -928,7 +921,7 @@ static void handle_pinch_end(struct wl_listener *listener, void *data)
 
 static void handle_hold_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, hold_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_HOLD_BEGIN]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_hold_begin_event *event = data;
     wlr_pointer_gestures_v1_send_hold_begin(input->gestures, input->server->seat, event->time_msec, event->fingers);
@@ -936,7 +929,7 @@ static void handle_hold_begin(struct wl_listener *listener, void *data)
 
 static void handle_hold_end(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, hold_end);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_HOLD_END]);
     vela_lock_note_activity(input->server->lock);
     struct wlr_pointer_hold_end_event *event = data;
     wlr_pointer_gestures_v1_send_hold_end(input->gestures, input->server->seat, event->time_msec, event->cancelled);
@@ -946,7 +939,7 @@ static void handle_hold_end(struct wl_listener *listener, void *data)
 
 static void handle_request_set_cursor(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, request_set_cursor);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_REQUEST_SET_CURSOR]);
     struct wlr_seat_pointer_request_set_cursor_event *event = data;
     if (input->server->seat->pointer_state.focused_client == event->seat_client) {
         // No surface: the app hides the pointer.
@@ -958,7 +951,7 @@ static void handle_request_set_cursor(struct wl_listener *listener, void *data)
 // themselves: faster and consistent with the theme.
 static void handle_request_set_shape(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, request_set_shape);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_REQUEST_SET_SHAPE]);
     struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
     struct vela_server *server = input->server;
     if (event->seat_client == server->seat->pointer_state.focused_client) {
@@ -968,14 +961,14 @@ static void handle_request_set_shape(struct wl_listener *listener, void *data)
 
 static void handle_request_set_selection(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, request_set_selection);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_REQUEST_SET_SELECTION]);
     struct wlr_seat_request_set_selection_event *event = data;
     wlr_seat_set_selection(input->server->seat, event->source, event->serial);
 }
 
 static void handle_request_set_primary_selection(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, request_set_primary_selection);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_REQUEST_SET_PRIMARY_SELECTION]);
     struct wlr_seat_request_set_primary_selection_event *event = data;
     wlr_seat_set_primary_selection(input->server->seat, event->source, event->serial);
 }
@@ -1010,7 +1003,7 @@ static const struct vela_owner *touch_origin(struct vela_server *server, struct 
 // or the finger, on its own surface (the press's serial).
 static void handle_request_start_drag(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, request_start_drag);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_REQUEST_START_DRAG]);
     struct wlr_seat_request_start_drag_event *event = data;
     struct wlr_seat *seat = input->server->seat;
     // Reject delayed client requests once the session is locked, even if
@@ -1089,10 +1082,7 @@ void vela_input_cancel_drag(struct vela_input *input)
 void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 {
     struct wlr_seat *seat = input->server->seat;
-    if (input->cancel_grab_idle) {
-        wl_event_source_remove(input->cancel_grab_idle);
-        input->cancel_grab_idle = NULL;
-    }
+    vela_remove_source(&input->cancel_grab_idle);
     if (seat->drag) {
         if (!include_drag) {
             return;
@@ -1118,7 +1108,7 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 void vela_input_cancel_swipe(struct vela_input *input)
 {
     if (input->swipe_device) {
-        finish_touchpad_swipe(input, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS), true);
+        finish_touchpad_swipe(input, vela_now_msec(), true);
     }
     vela_touch_cancel_gestures(input->touch);
 }
@@ -1194,19 +1184,19 @@ static void check_grab_begin(struct vela_input *input)
 
 static void handle_pointer_grab_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, pointer_grab_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_POINTER_GRAB_BEGIN]);
     check_grab_begin(input);
 }
 
 static void handle_keyboard_grab_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, keyboard_grab_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_KEYBOARD_GRAB_BEGIN]);
     check_grab_begin(input);
 }
 
 static void handle_touch_grab_begin(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, touch_grab_begin);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_TOUCH_GRAB_BEGIN]);
     struct vela_server *server = input->server;
     if (server->seat->drag) {
         return;
@@ -1389,7 +1379,7 @@ static void handle_drag_point_destroy(struct wl_listener *listener, void *data)
 
 static void handle_start_drag(struct wl_listener *listener, void *data)
 {
-    struct vela_input *input = wl_container_of(listener, input, start_drag);
+    struct vela_input *input = wl_container_of(listener, input, listeners[VELA_INPUT_START_DRAG]);
     struct wlr_drag *drag = data;
     // A native touch drag leaves a simultaneous mouse press with its app.
     if (drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
@@ -1484,7 +1474,7 @@ static int handle_paste_timer(void *data)
     if (is_terminal(app)) {
         mods |= 1u << xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_SHIFT);
     }
-    uint32_t ms = (uint32_t)(vela_now_ns() / VELA_NS_PER_MS);
+    uint32_t ms = vela_now_msec();
     struct wlr_keyboard_modifiers pressed = keyboard->modifiers;
     pressed.depressed |= mods;
     wlr_seat_keyboard_notify_modifiers(server->seat, &pressed);
@@ -1544,30 +1534,33 @@ struct vela_input *vela_input_create(struct vela_server *server)
     wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
     server->cursor_manager = configured_cursor_manager(&input->cursor);
 
+    struct wl_listener *listeners = input->listeners;
     // Games and apps that want the mouse to themselves.
     input->relative_pointers = VELA_MUST(wlr_relative_pointer_manager_v1_create(display));
     input->pointer_constraints = VELA_MUST(wlr_pointer_constraints_v1_create(display));
-    vela_listen(&input->pointer_constraints->events.new_constraint, &input->new_constraint, handle_new_constraint);
+    vela_listen(&input->pointer_constraints->events.new_constraint, &listeners[VELA_INPUT_NEW_CONSTRAINT],
+        handle_new_constraint);
     input->shortcuts_inhibit = VELA_MUST(wlr_keyboard_shortcuts_inhibit_v1_create(display));
-    vela_listen(&input->shortcuts_inhibit->events.new_inhibitor, &input->new_inhibitor, handle_new_inhibitor);
+    vela_listen(
+        &input->shortcuts_inhibit->events.new_inhibitor, &listeners[VELA_INPUT_NEW_INHIBITOR], handle_new_inhibitor);
 
     struct wlr_cursor *cursor = server->cursor;
-    vela_listen(&cursor->events.motion, &input->motion, handle_motion);
-    vela_listen(&cursor->events.motion_absolute, &input->motion_absolute, handle_motion_absolute);
-    vela_listen(&cursor->events.button, &input->button, handle_button);
-    vela_listen(&cursor->events.axis, &input->axis, handle_axis);
+    vela_listen(&cursor->events.motion, &listeners[VELA_INPUT_MOTION], handle_motion);
+    vela_listen(&cursor->events.motion_absolute, &listeners[VELA_INPUT_MOTION_ABSOLUTE], handle_motion_absolute);
+    vela_listen(&cursor->events.button, &listeners[VELA_INPUT_BUTTON], handle_button);
+    vela_listen(&cursor->events.axis, &listeners[VELA_INPUT_AXIS], handle_axis);
     input->gestures = VELA_MUST(wlr_pointer_gestures_v1_create(display));
-    vela_listen(&cursor->events.swipe_begin, &input->swipe_begin, handle_swipe_begin);
-    vela_listen(&cursor->events.swipe_update, &input->swipe_update, handle_swipe_update);
-    vela_listen(&cursor->events.swipe_end, &input->swipe_end, handle_swipe_end);
-    vela_listen(&cursor->events.pinch_begin, &input->pinch_begin, handle_pinch_begin);
-    vela_listen(&cursor->events.pinch_update, &input->pinch_update, handle_pinch_update);
-    vela_listen(&cursor->events.pinch_end, &input->pinch_end, handle_pinch_end);
-    vela_listen(&cursor->events.hold_begin, &input->hold_begin, handle_hold_begin);
-    vela_listen(&cursor->events.hold_end, &input->hold_end, handle_hold_end);
-    vela_listen(&cursor->events.frame, &input->frame, handle_frame);
+    vela_listen(&cursor->events.swipe_begin, &listeners[VELA_INPUT_SWIPE_BEGIN], handle_swipe_begin);
+    vela_listen(&cursor->events.swipe_update, &listeners[VELA_INPUT_SWIPE_UPDATE], handle_swipe_update);
+    vela_listen(&cursor->events.swipe_end, &listeners[VELA_INPUT_SWIPE_END], handle_swipe_end);
+    vela_listen(&cursor->events.pinch_begin, &listeners[VELA_INPUT_PINCH_BEGIN], handle_pinch_begin);
+    vela_listen(&cursor->events.pinch_update, &listeners[VELA_INPUT_PINCH_UPDATE], handle_pinch_update);
+    vela_listen(&cursor->events.pinch_end, &listeners[VELA_INPUT_PINCH_END], handle_pinch_end);
+    vela_listen(&cursor->events.hold_begin, &listeners[VELA_INPUT_HOLD_BEGIN], handle_hold_begin);
+    vela_listen(&cursor->events.hold_end, &listeners[VELA_INPUT_HOLD_END], handle_hold_end);
+    vela_listen(&cursor->events.frame, &listeners[VELA_INPUT_FRAME], handle_frame);
 
-    vela_listen(&server->backend->events.new_input, &input->new_input, handle_new_input);
+    vela_listen(&server->backend->events.new_input, &listeners[VELA_INPUT_NEW_INPUT], handle_new_input);
     struct wlr_seat *seat = VELA_MUST(wlr_seat_create(display, "seat0"));
     server->seat = seat;
     // The cursor is always there, so the seat has a pointer from the start,
@@ -1575,28 +1568,32 @@ struct vela_input *vela_input_create(struct vela_server *server)
     // first device appears can miss that device's first button press.
     wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER);
     vela_listen(&seat->pointer_state.events.focus_change, &input->pointer_focus, handle_pointer_focus);
-    vela_listen(&seat->events.request_set_cursor, &input->request_set_cursor, handle_request_set_cursor);
-    vela_listen(&seat->events.request_set_selection, &input->request_set_selection, handle_request_set_selection);
-    vela_listen(&seat->events.request_set_primary_selection, &input->request_set_primary_selection,
+    vela_listen(&seat->events.request_set_cursor, &listeners[VELA_INPUT_REQUEST_SET_CURSOR], handle_request_set_cursor);
+    vela_listen(&seat->events.request_set_selection, &listeners[VELA_INPUT_REQUEST_SET_SELECTION],
+        handle_request_set_selection);
+    vela_listen(&seat->events.request_set_primary_selection, &listeners[VELA_INPUT_REQUEST_SET_PRIMARY_SELECTION],
         handle_request_set_primary_selection);
-    vela_listen(&seat->events.request_start_drag, &input->request_start_drag, handle_request_start_drag);
-    vela_listen(&seat->events.start_drag, &input->start_drag, handle_start_drag);
+    vela_listen(&seat->events.request_start_drag, &listeners[VELA_INPUT_REQUEST_START_DRAG], handle_request_start_drag);
+    vela_listen(&seat->events.start_drag, &listeners[VELA_INPUT_START_DRAG], handle_start_drag);
     wl_list_init(&input->drag_destroy.link);
     wl_list_init(&input->drag_point_destroy.link);
-    vela_listen(&seat->events.pointer_grab_begin, &input->pointer_grab_begin, handle_pointer_grab_begin);
-    vela_listen(&seat->events.keyboard_grab_begin, &input->keyboard_grab_begin, handle_keyboard_grab_begin);
-    vela_listen(&seat->events.touch_grab_begin, &input->touch_grab_begin, handle_touch_grab_begin);
+    vela_listen(&seat->events.pointer_grab_begin, &listeners[VELA_INPUT_POINTER_GRAB_BEGIN], handle_pointer_grab_begin);
+    vela_listen(
+        &seat->events.keyboard_grab_begin, &listeners[VELA_INPUT_KEYBOARD_GRAB_BEGIN], handle_keyboard_grab_begin);
+    vela_listen(&seat->events.touch_grab_begin, &listeners[VELA_INPUT_TOUCH_GRAB_BEGIN], handle_touch_grab_begin);
     struct wlr_cursor_shape_manager_v1 *shapes = VELA_MUST(wlr_cursor_shape_manager_v1_create(display, 1));
-    vela_listen(&shapes->events.request_set_shape, &input->request_set_shape, handle_request_set_shape);
+    vela_listen(&shapes->events.request_set_shape, &listeners[VELA_INPUT_REQUEST_SET_SHAPE], handle_request_set_shape);
 
-    wl_list_init(&input->new_virtual_pointer.link);
-    wl_list_init(&input->new_virtual_keyboard.link);
+    wl_list_init(&listeners[VELA_INPUT_NEW_VIRTUAL_POINTER].link);
+    wl_list_init(&listeners[VELA_INPUT_NEW_VIRTUAL_KEYBOARD].link);
     if (vela_env_int("VELA_DEBUG_INPUT", 0) != 0) {
         wlr_log(WLR_INFO, "VELA_DEBUG_INPUT: virtual pointer and keyboard enabled");
         struct wlr_virtual_pointer_manager_v1 *pointers = VELA_MUST(wlr_virtual_pointer_manager_v1_create(display));
-        vela_listen(&pointers->events.new_virtual_pointer, &input->new_virtual_pointer, handle_new_virtual_pointer);
+        vela_listen(&pointers->events.new_virtual_pointer, &listeners[VELA_INPUT_NEW_VIRTUAL_POINTER],
+            handle_new_virtual_pointer);
         struct wlr_virtual_keyboard_manager_v1 *keyboards = VELA_MUST(wlr_virtual_keyboard_manager_v1_create(display));
-        vela_listen(&keyboards->events.new_virtual_keyboard, &input->new_virtual_keyboard, handle_new_virtual_keyboard);
+        vela_listen(&keyboards->events.new_virtual_keyboard, &listeners[VELA_INPUT_NEW_VIRTUAL_KEYBOARD],
+            handle_new_virtual_keyboard);
     }
     struct vela_config settings;
     vela_config_read(&settings);
@@ -1649,57 +1646,19 @@ void vela_input_destroy(struct vela_input *input)
     drag_icon_destroy(input->drag_icon);
     vela_unlisten(&input->drag_destroy);
     vela_unlisten(&input->drag_point_destroy);
-    if (input->cancel_grab_idle) {
-        wl_event_source_remove(input->cancel_grab_idle);
-        input->cancel_grab_idle = NULL;
-    }
+    vela_remove_source(&input->cancel_grab_idle);
     if (input->keymap) {
         xkb_keymap_unref(input->keymap);
         input->keymap = NULL;
     }
-    if (input->super_timer) {
-        wl_event_source_remove(input->super_timer);
-    }
-    if (input->paste_timer) {
-        wl_event_source_remove(input->paste_timer);
-    }
+    vela_remove_source(&input->super_timer);
+    vela_remove_source(&input->paste_timer);
     // A Num Lock change still waiting to be kept: kept now (logout,
     // Alt+Shift+Esc, SIGTERM).
     vela_keyboard_save_numlock(input);
-    if (input->numlock_timer) {
-        wl_event_source_remove(input->numlock_timer);
-    }
-    struct wl_listener *listeners[] = {
-        &input->new_input,
-        &input->new_virtual_pointer,
-        &input->new_virtual_keyboard,
-        &input->new_constraint,
-        &input->new_inhibitor,
-        &input->request_set_shape,
-        &input->request_set_cursor,
-        &input->request_set_selection,
-        &input->request_set_primary_selection,
-        &input->request_start_drag,
-        &input->start_drag,
-        &input->pointer_grab_begin,
-        &input->keyboard_grab_begin,
-        &input->touch_grab_begin,
-        &input->motion,
-        &input->motion_absolute,
-        &input->button,
-        &input->axis,
-        &input->frame,
-        &input->swipe_begin,
-        &input->swipe_update,
-        &input->swipe_end,
-        &input->pinch_begin,
-        &input->pinch_update,
-        &input->pinch_end,
-        &input->hold_begin,
-        &input->hold_end,
-    };
-    for (size_t i = 0; i < sizeof(listeners) / sizeof(listeners[0]); ++i) {
-        wl_list_remove(&listeners[i]->link);
+    vela_remove_source(&input->numlock_timer);
+    for (int i = 0; i < VELA_INPUT_LISTENER_COUNT; ++i) {
+        wl_list_remove(&input->listeners[i].link);
     }
     free(input);
 }
@@ -1765,7 +1724,7 @@ void vela_input_show_cursor(struct vela_input *input)
     wlr_cursor_set_surface(server->cursor, input->app_cursor, input->app_cursor_x, input->app_cursor_y);
     if (server->seat->pointer_state.button_count == 0 && !server->seat->drag && !input->active_constraint) {
         wlr_seat_pointer_clear_focus(server->seat);
-        vela_interact_motion(server, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS));
+        vela_interact_motion(server, vela_now_msec());
         wlr_seat_pointer_notify_frame(server->seat);
     }
 }

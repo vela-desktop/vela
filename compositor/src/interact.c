@@ -428,7 +428,7 @@ void vela_interact_rebase(struct vela_server *server)
     }
     if (wanted != interaction->cursor || surface != seat->pointer_state.focused_surface || moved
         || decorated != interaction->hovered_decoration) {
-        vela_interact_motion(server, (uint32_t)(vela_now_ns() / 1000000));
+        vela_interact_motion(server, vela_now_msec());
         wlr_seat_pointer_notify_frame(seat); // as after a real motion
     }
 }

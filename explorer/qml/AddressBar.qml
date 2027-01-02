@@ -203,12 +203,11 @@ Item {
             hoverEnabled: true
             onClicked: search.forceActiveFocus()
         }
-        Text {
+        BodyText {
             visible: search.text === ""
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 32 }
             text: qsTr("Search %1").arg(bar.tab.title)
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             elide: Text.ElideRight
         }
         TextInput {

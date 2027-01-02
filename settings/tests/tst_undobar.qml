@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Controls
 import "../qml"
+import "../../common/tests/items.js" as Items
 
 // Personalization's Undo (UndoBar.qml): what a click on a theme or a style
 // just changed, with Undo for a few seconds; and the cards those clicks are
@@ -55,18 +56,8 @@ Item {
         when: windowShown
 
         function buttons() {
-            const found = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    const child = item.children[i]
-                    if (child.text !== undefined && child.clicked !== undefined && child.hasOwnProperty("accent")) {
-                        found.push(child)
-                    }
-                    walk(child)
-                }
-            }
-            walk(bar)
-            return found
+            return Items.descendants(bar, child => child.text !== undefined && child.clicked !== undefined
+                && child.hasOwnProperty("accent"))
         }
 
         // Offered, and in sight: before its fade-in ends a click may miss it.

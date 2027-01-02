@@ -3,8 +3,12 @@
 
 #pragma once
 
+#include "clockformat.h"
+#include "../../common/taskbarsettings.h"
+
 #include "defaults.h"
 #include "kdeconfig.h"
+#include "keyboardoptions.h"
 #include "starticon.h"
 #include "startletters.h"
 #include "startshortcuts.h"
@@ -19,6 +23,8 @@
 #include <QVariantList>
 
 #include <functional>
+#include <initializer_list>
+#include <type_traits>
 
 class QSettings;
 
@@ -33,6 +39,31 @@ class QSettings;
 // to KDE (colors, icons) and GTK (gsettings).
 class Preferences : public QObject {
     Q_OBJECT
+
+    using KeyControl = vela::keyboardoptions::Control;
+    using Changed = void (Preferences::*)();
+    template <typename T> using Argument = std::conditional_t<std::is_same_v<T, QString>, const QString&, T>;
+
+    // Keep Qt's property, its C++ accessors and the key together for direct
+    // writes. Validation and multi-key edits have their own setters below.
+#define VELA_SHELL_SETTING(Type, name, setter, changed, member, key)                                                   \
+    Q_PROPERTY(Type name READ name WRITE setter NOTIFY changed)                                                        \
+    Type name() const { return member; }                                                                               \
+    void setter(Argument<Type> value) { setShellValue(member, value, QStringLiteral(key), &Preferences::changed); }
+
+#define VELA_COMPOSITOR_SETTING(Type, name, setter, changed, key)                                                      \
+private:                                                                                                               \
+    static QString name##Key() { return QStringLiteral(key); }                                                         \
+                                                                                                                       \
+public:                                                                                                                \
+    Q_PROPERTY(Type name READ name WRITE setter NOTIFY changed)                                                        \
+    Type name() const { return m_##name; }                                                                             \
+    void setter(Argument<Type> value)                                                                                  \
+    {                                                                                                                  \
+        setCompositorValue(m_##name, value, name##Key(), asText(value), &Preferences::changed);                        \
+    }
+
+public:
     // --- Personalization ---
     Q_PROPERTY(QString wallpaper READ wallpaper NOTIFY wallpaperChanged)
     Q_PROPERTY(QStringList recentWallpapers READ recentWallpapers NOTIFY wallpaperChanged)
@@ -42,7 +73,8 @@ class Preferences : public QObject {
     Q_PROPERTY(QString lockWallpaper READ lockWallpaper NOTIFY lockScreenChanged)
     Q_PROPERTY(bool lockWallpaperPending READ lockWallpaperPending NOTIFY lockWallpaperStateChanged)
     Q_PROPERTY(bool lockWallpaperInvalid READ lockWallpaperInvalid NOTIFY lockWallpaperStateChanged)
-    Q_PROPERTY(bool lockMediaControls READ lockMediaControls WRITE setLockMediaControls NOTIFY lockScreenChanged)
+    VELA_SHELL_SETTING(
+        bool, lockMediaControls, setLockMediaControls, lockScreenChanged, m_lockMediaControls, "lock/mediaControls")
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
     // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
     // "theme" (the theme decides: its own accent, the wallpaper's color or
@@ -77,24 +109,30 @@ class Preferences : public QObject {
     // Whether the size is the user's own ([Mouse] cursorSize in their
     // kcminputrc): resetCursorSize() removes it, for the system's default.
     Q_PROPERTY(bool cursorSizeChosen READ cursorSizeChosen NOTIFY desktopThemesChanged)
-    Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
+    VELA_SHELL_SETTING(
+        QString, taskbarAlignment, setTaskbarAlignment, taskbarChanged, m_taskbar.alignment, "taskbar/alignment")
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
-    Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskView READ taskView WRITE setTaskView NOTIFY taskbarChanged)
+    VELA_SHELL_SETTING(bool, endTask, setEndTask, taskbarChanged, m_taskbar.endTask, "taskbar/endTask")
+    VELA_SHELL_SETTING(bool, taskView, setTaskView, taskbarChanged, m_taskbar.taskView, "taskbar/taskView")
     Q_PROPERTY(QString taskbarWindowsFrom READ taskbarWindowsFrom WRITE setTaskbarWindowsFrom NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarAppsOn READ taskbarAppsOn WRITE setTaskbarAppsOn NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarClickActive READ taskbarClickActive WRITE setTaskbarClickActive NOTIFY taskbarChanged)
     // The notification area icons on the taskbar, by key (docs/taskbar.md §8).
     Q_PROPERTY(QStringList taskbarTrayShown READ taskbarTrayShown NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskbarAttention READ taskbarAttention WRITE setTaskbarAttention NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskbarBadges READ taskbarBadges WRITE setTaskbarBadges NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskbarProgress READ taskbarProgress WRITE setTaskbarProgress NOTIFY taskbarChanged)
+    VELA_SHELL_SETTING(
+        bool, taskbarAttention, setTaskbarAttention, taskbarChanged, m_taskbar.attention, "taskbar/attention")
+    VELA_SHELL_SETTING(bool, taskbarBadges, setTaskbarBadges, taskbarChanged, m_taskbar.badges, "taskbar/badges")
+    VELA_SHELL_SETTING(
+        bool, taskbarProgress, setTaskbarProgress, taskbarChanged, m_taskbar.progress, "taskbar/progress")
     Q_PROPERTY(QString superNumberKeys READ superNumberKeys WRITE setSuperNumberKeys NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskbarNumberHints READ taskbarNumberHints WRITE setTaskbarNumberHints NOTIFY taskbarChanged)
-    Q_PROPERTY(bool taskbarAllScreens READ taskbarAllScreens WRITE setTaskbarAllScreens NOTIFY taskbarChanged)
-    Q_PROPERTY(bool showDesktopCorner READ showDesktopCorner WRITE setShowDesktopCorner NOTIFY taskbarChanged)
+    VELA_SHELL_SETTING(
+        bool, taskbarNumberHints, setTaskbarNumberHints, taskbarChanged, m_taskbar.numberHints, "taskbar/numberHints")
+    VELA_SHELL_SETTING(
+        bool, taskbarAllScreens, setTaskbarAllScreens, taskbarChanged, m_taskbar.allScreens, "taskbar/allScreens")
+    VELA_SHELL_SETTING(bool, showDesktopCorner, setShowDesktopCorner, taskbarChanged, m_taskbar.showDesktopCorner,
+        "taskbar/showDesktopCorner")
     // The taskbar clock: its date (taskbar/showDate).
-    Q_PROPERTY(bool clockDate READ clockDate WRITE setClockDate NOTIFY clockChanged)
+    VELA_SHELL_SETTING(bool, clockDate, setClockDate, clockChanged, m_clock.showDate, "taskbar/showDate")
     // 24-hour or 12-hour everywhere Vela shows the time (clock/hours), the
     // seconds in the taskbar's clock (taskbar/clockSeconds); timeFormat is
     // the Qt.formatTime() format for the first (shell/src/clockformat.h).
@@ -102,11 +140,12 @@ class Preferences : public QObject {
     // The order of a date's day, month and year everywhere (clock/date):
     // "" for the language's, or "dmy", "mdy" or "ymd" (common/src/dates.h).
     Q_PROPERTY(QString dateOrder READ dateOrder WRITE setDateOrder NOTIFY clockChanged)
-    Q_PROPERTY(bool clockSeconds READ clockSeconds WRITE setClockSeconds NOTIFY clockChanged)
+    VELA_SHELL_SETTING(bool, clockSeconds, setClockSeconds, clockChanged, m_clock.showSeconds, "taskbar/clockSeconds")
     Q_PROPERTY(QString timeFormat READ timeFormat NOTIFY clockChanged)
     // The number of notifications next to the taskbar's clock
     // (taskbar/notificationCount).
-    Q_PROPERTY(bool notificationCount READ notificationCount WRITE setNotificationCount NOTIFY clockChanged)
+    VELA_SHELL_SETTING(bool, notificationCount, setNotificationCount, clockChanged, m_clock.notificationCount,
+        "taskbar/notificationCount")
     // The Start button's icon (shell/src/starticon.h): "vela", "distribution"
     // or "picture" as the taskbar shows it (a choice it can't show is
     // "vela"), and its source for StartIcon ("" for the sail). The
@@ -117,7 +156,7 @@ class Preferences : public QObject {
     Q_PROPERTY(QString distributionName READ distributionName NOTIFY startChanged)
     Q_PROPERTY(QString distributionLogo READ distributionLogo NOTIFY startChanged)
     // start/showPinned: the apps pinned to Start above all apps.
-    Q_PROPERTY(bool startPinned READ startPinned WRITE setStartPinned NOTIFY startChanged)
+    VELA_SHELL_SETTING(bool, startPinned, setStartPinned, startChanged, m_startPinned, "start/showPinned")
     // start/shortcuts: the buttons beside Start's Power (docs/start-menu.md
     // §7.2), in their fixed order.
     Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
@@ -127,17 +166,20 @@ class Preferences : public QObject {
     // start/hidden: the apps "Hide from Start" took out of Start (§5.4).
     Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startChanged)
     // start/rememberUsage: Start orders its matches by use (§4.2).
-    Q_PROPERTY(bool rememberAppUsage READ rememberAppUsage WRITE setRememberAppUsage NOTIFY startChanged)
+    VELA_SHELL_SETTING(
+        bool, rememberAppUsage, setRememberAppUsage, startChanged, m_rememberAppUsage, "start/rememberUsage")
     // desktop/showIcons, which the desktop's own menu sets too.
-    Q_PROPERTY(bool desktopIcons READ desktopIcons WRITE setDesktopIcons NOTIFY desktopChanged)
+    VELA_SHELL_SETTING(bool, desktopIcons, setDesktopIcons, desktopChanged, m_desktopIcons, "desktop/showIcons")
     // menus/hidden: the keys of the context menu entries the user hid
     // (Personalization > Context menu, docs/renderer.md §14.12).
     Q_PROPERTY(QStringList hiddenMenuEntries READ hiddenMenuEntries NOTIFY menusChanged)
     // --- Notifications ---
-    Q_PROPERTY(bool doNotDisturb READ doNotDisturb WRITE setDoNotDisturb NOTIFY doNotDisturbChanged)
+    VELA_SHELL_SETTING(
+        bool, doNotDisturb, setDoNotDisturb, doNotDisturbChanged, m_doNotDisturb, "notifications/doNotDisturb")
     // notifications/silenceWhileSharing: Do not disturb by itself while the
     // screen is shared (docs/screen-sharing.md §7).
-    Q_PROPERTY(bool silenceWhileSharing READ silenceWhileSharing WRITE setSilenceWhileSharing NOTIFY doNotDisturbChanged)
+    VELA_SHELL_SETTING(bool, silenceWhileSharing, setSilenceWhileSharing, doNotDisturbChanged, m_silenceWhileSharing,
+        "notifications/silenceWhileSharing")
     // --- Battery notifications (vela-shell.conf [battery],
     // shell/src/batterysettings.h) ---
     // The PC's battery (battery/notify) and its low level in percent
@@ -150,10 +192,10 @@ class Preferences : public QObject {
     Q_PROPERTY(bool deviceBatteryNotify READ deviceBatteryNotify WRITE setDeviceBatteryNotify NOTIFY batteryChanged)
     // --- Power ---
     Q_PROPERTY(int screenOffMinutes READ screenOffMinutes WRITE setScreenOffMinutes NOTIFY idleChanged)
-    Q_PROPERTY(bool lockOnIdle READ lockOnIdle WRITE setLockOnIdle NOTIFY idleChanged)
+    VELA_COMPOSITOR_SETTING(bool, lockOnIdle, setLockOnIdle, idleChanged, "lock-on-idle")
     // A built catalog suffix, or empty to follow the system.
     Q_PROPERTY(QVariantList languages READ languages CONSTANT)
-    Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
+    VELA_COMPOSITOR_SETTING(QString, language, setLanguage, languageChanged, "language")
     // TEMPORARY until Vela Secrets: selected at the next graphical login.
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendConfigured READ secretBackendConfigured NOTIFY secretBackendChanged)
@@ -182,74 +224,86 @@ class Preferences : public QObject {
     // keyboardoptions.h's controls, or "custom" for an option of vela.conf
     // they don't offer. keyboardOptions: all the XKB options, as the
     // compositor gets them.
-    Q_PROPERTY(QString capsKey READ capsKey WRITE setCapsKey NOTIFY keyboardChanged)
-    Q_PROPERTY(QString composeKey READ composeKey WRITE setComposeKey NOTIFY keyboardChanged)
-    Q_PROPERTY(QString cornerKeys READ cornerKeys WRITE setCornerKeys NOTIFY keyboardChanged)
-    Q_PROPERTY(QString numpadKeys READ numpadKeys WRITE setNumpadKeys NOTIFY keyboardChanged)
+#define VELA_KEY_OPTION(name, setter, control)                                                                         \
+    Q_PROPERTY(QString name READ name WRITE setter NOTIFY keyboardChanged)                                             \
+    QString name() const { return vela::keyboardoptions::value(m_keyboardOptions, KeyControl::control); }              \
+    void setter(const QString& value) { setKeyChoice(KeyControl::control, value); }
+
+    VELA_KEY_OPTION(capsKey, setCapsKey, Caps)
+    VELA_KEY_OPTION(composeKey, setComposeKey, Compose)
+    VELA_KEY_OPTION(cornerKeys, setCornerKeys, Corner)
+    VELA_KEY_OPTION(numpadKeys, setNumpadKeys, Numpad)
+
+#undef VELA_KEY_OPTION
     Q_PROPERTY(QString keyboardOptions READ keyboardOptions NOTIFY keyboardChanged)
     // Num Lock when Vela starts: "off", "on" or "last" (docs/keyboard.md §7).
     Q_PROPERTY(QString numLock READ numLock WRITE setNumLock NOTIFY keyboardChanged)
     // caps-lock-osd=: the Caps Lock display on every toggle (docs/keyboard.md §8.3).
-    Q_PROPERTY(bool capsLockOsd READ capsLockOsd WRITE setCapsLockOsd NOTIFY keyboardChanged)
+    VELA_COMPOSITOR_SETTING(bool, capsLockOsd, setCapsLockOsd, keyboardChanged, "caps-lock-osd")
     // super-opens-start=: the Win key alone opens Start (docs/keyboard.md §10).
-    Q_PROPERTY(bool superOpensStart READ superOpensStart WRITE setSuperOpensStart NOTIFY keyboardChanged)
+    VELA_COMPOSITOR_SETTING(bool, superOpensStart, setSuperOpensStart, keyboardChanged, "super-opens-start")
     // --- Display: night light and games ---
-    Q_PROPERTY(bool nightLight READ nightLight WRITE setNightLight NOTIFY nightLightChanged)
+    VELA_COMPOSITOR_SETTING(bool, nightLight, setNightLight, nightLightChanged, "night-light")
     // Kelvin, 1700-6500 (night-light-temperature; the older strength without it).
     Q_PROPERTY(int nightTemperature READ nightTemperature WRITE setNightTemperature NOTIFY nightLightChanged)
-    Q_PROPERTY(bool nightNvidiaFix READ nightNvidiaFix WRITE setNightNvidiaFix NOTIFY nightLightChanged)
+    // Whether Night Light uses Vulkan tinting instead of the DRM gamma LUT.
+    VELA_COMPOSITOR_SETTING(bool, nightNvidiaFix, setNightNvidiaFix, nightLightChanged, "night-light-nvidia-fix")
     // "no", "sunset" (from sunset to sunrise) or "hours"
-    Q_PROPERTY(QString nightSchedule READ nightSchedule WRITE setNightSchedule NOTIFY nightLightChanged)
+    VELA_COMPOSITOR_SETTING(QString, nightSchedule, setNightSchedule, nightLightChanged, "night-light-schedule")
     Q_PROPERTY(QString nightFrom READ nightFrom WRITE setNightFrom NOTIFY nightLightChanged) // "21:00"
     Q_PROPERTY(QString nightTo READ nightTo WRITE setNightTo NOTIFY nightLightChanged)
     // Today's sun times (computed by the compositor), empty if unknown.
     Q_PROPERTY(QString sunset READ sunset NOTIFY nightLightChanged)
     Q_PROPERTY(QString sunrise READ sunrise NOTIFY nightLightChanged)
-    Q_PROPERTY(bool tearing READ tearing WRITE setTearing NOTIFY accessibilityChanged)
+    VELA_COMPOSITOR_SETTING(bool, tearing, setTearing, accessibilityChanged, "tearing")
     // Variable refresh rate: "no", "games" (fullscreen apps), "always".
-    Q_PROPERTY(QString vrr READ vrr WRITE setVrr NOTIFY accessibilityChanged)
+    VELA_COMPOSITOR_SETTING(QString, vrr, setVrr, accessibilityChanged, "variable-refresh")
     Q_PROPERTY(QString directScanout READ directScanout WRITE setDirectScanout NOTIFY accessibilityChanged)
     Q_PROPERTY(bool scanoutOverridden READ scanoutOverridden NOTIFY accessibilityChanged)
     // --- Mouse and touchpad (vela.conf) ---
     Q_PROPERTY(int mouseSpeed READ mouseSpeed WRITE setMouseSpeed NOTIFY inputChanged) // 1-20
-    Q_PROPERTY(bool mousePrecision READ mousePrecision WRITE setMousePrecision NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, mousePrecision, setMousePrecision, inputChanged, "mouse-precision")
     Q_PROPERTY(bool mouseLeftHanded READ mouseLeftHanded WRITE setMouseLeftHanded NOTIFY inputChanged)
     Q_PROPERTY(int wheelLines READ wheelLines WRITE setWheelLines NOTIFY inputChanged)
     Q_PROPERTY(bool hasTouchpad READ hasTouchpad NOTIFY inputChanged) // the compositor says so
-    Q_PROPERTY(bool touchpad READ touchpad WRITE setTouchpad NOTIFY inputChanged)
-    Q_PROPERTY(bool touchpadWithMouse READ touchpadWithMouse WRITE setTouchpadWithMouse NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, touchpad, setTouchpad, inputChanged, "touchpad")
+    VELA_COMPOSITOR_SETTING(bool, touchpadWithMouse, setTouchpadWithMouse, inputChanged, "touchpad-with-mouse")
     Q_PROPERTY(int touchpadSpeed READ touchpadSpeed WRITE setTouchpadSpeed NOTIFY inputChanged)
-    Q_PROPERTY(bool touchpadTap READ touchpadTap WRITE setTouchpadTap NOTIFY inputChanged)
-    Q_PROPERTY(bool touchpadNatural READ touchpadNatural WRITE setTouchpadNatural NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, touchpadTap, setTouchpadTap, inputChanged, "touchpad-tap")
+    VELA_COMPOSITOR_SETTING(bool, touchpadNatural, setTouchpadNatural, inputChanged, "touchpad-natural-scroll")
     // "app", "desktop" or "no"
-    Q_PROPERTY(QString threeFingers READ threeFingers WRITE setThreeFingers NOTIFY inputChanged)
-    Q_PROPERTY(QString fourFingers READ fourFingers WRITE setFourFingers NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(QString, threeFingers, setThreeFingers, inputChanged, "touchpad-three-fingers")
+    VELA_COMPOSITOR_SETTING(QString, fourFingers, setFourFingers, inputChanged, "touchpad-four-fingers")
     // --- Touchscreens and pens (vela.conf) ---
-    Q_PROPERTY(bool touchscreen READ touchscreen WRITE setTouchscreen NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, touchscreen, setTouchscreen, inputChanged, "touchscreen")
     Q_PROPERTY(QString touchscreenOutput READ touchscreenOutput WRITE setTouchscreenOutput NOTIFY inputChanged)
-    Q_PROPERTY(bool touchHold READ touchHold WRITE setTouchHold NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, touchHold, setTouchHold, inputChanged, "touch-hold")
     Q_PROPERTY(int touchHoldTime READ touchHoldTime WRITE setTouchHoldTime NOTIFY inputChanged)
     Q_PROPERTY(int touchDoubleTapTime READ touchDoubleTapTime WRITE setTouchDoubleTapTime NOTIFY inputChanged)
     Q_PROPERTY(int touchTolerance READ touchTolerance WRITE setTouchTolerance NOTIFY inputChanged)
-    Q_PROPERTY(bool touchIndicator READ touchIndicator WRITE setTouchIndicator NOTIFY inputChanged)
+    VELA_COMPOSITOR_SETTING(bool, touchIndicator, setTouchIndicator, inputChanged, "touch-indicator")
     Q_PROPERTY(QVariantMap touchLimits READ touchLimits CONSTANT)
     Q_PROPERTY(QVariantMap touchGestures READ touchGestures NOTIFY inputChanged)
 
     // --- Clipboard (vela-shell.conf) ---
-    Q_PROPERTY(bool clipboardHistory READ clipboardHistory WRITE setClipboardHistory NOTIFY clipboardChanged)
+    VELA_SHELL_SETTING(
+        bool, clipboardHistory, setClipboardHistory, clipboardChanged, m_clipboardHistory, "clipboard/history")
     // --- Accessibility ---
     Q_PROPERTY(bool magnifier READ magnifier WRITE setMagnifier NOTIFY accessibilityChanged)
-    Q_PROPERTY(int magnifierStep READ magnifierStep WRITE setMagnifierStep NOTIFY accessibilityChanged)
-    Q_PROPERTY(bool colorFilter READ colorFilter WRITE setColorFilter NOTIFY accessibilityChanged)
+    VELA_COMPOSITOR_SETTING(int, magnifierStep, setMagnifierStep, accessibilityChanged, "magnifier-step")
+    VELA_COMPOSITOR_SETTING(bool, colorFilter, setColorFilter, accessibilityChanged, "color-filters")
     // grayscale, deuteranopia, protanopia, tritanopia
-    Q_PROPERTY(QString colorFilterKind READ colorFilterKind WRITE setColorFilterKind NOTIFY accessibilityChanged)
-    Q_PROPERTY(bool colorFilterShortcut READ colorFilterShortcut WRITE setColorFilterShortcut NOTIFY accessibilityChanged)
-    Q_PROPERTY(bool stickyKeys READ stickyKeys WRITE setStickyKeys NOTIFY accessibilityChanged)
-    Q_PROPERTY(bool animationEffects READ animationEffects WRITE setAnimationEffects NOTIFY accessibilityChanged)
+    VELA_COMPOSITOR_SETTING(QString, colorFilterKind, setColorFilterKind, accessibilityChanged, "color-filter")
+    VELA_COMPOSITOR_SETTING(
+        bool, colorFilterShortcut, setColorFilterShortcut, accessibilityChanged, "color-filters-shortcut")
+    VELA_COMPOSITOR_SETTING(bool, stickyKeys, setStickyKeys, accessibilityChanged, "sticky-keys")
+    VELA_COMPOSITOR_SETTING(bool, animationEffects, setAnimationEffects, accessibilityChanged, "animation-effects")
     // Percent of Vela's animation durations (100: Vela's).
     Q_PROPERTY(int animationDuration READ animationDuration WRITE setAnimationDuration NOTIFY accessibilityChanged)
 
-public:
+#undef VELA_SHELL_SETTING
+#undef VELA_COMPOSITOR_SETTING
+
     enum class WatchMode {
         Eager,
         Deferred,
@@ -267,8 +321,6 @@ public:
     bool lockWallpaperPending() const { return m_lockWallpaperState == LockWallpaperState::Pending; }
     bool lockWallpaperInvalid() const { return m_lockWallpaperState == LockWallpaperState::Invalid; }
     Q_INVOKABLE void setLockWallpaper(const QUrl& file);
-    bool lockMediaControls() const { return m_lockMediaControls; }
-    void setLockMediaControls(bool on);
 
     QColor accent() const { return m_accent; }
     void setAccent(const QColor& color);
@@ -312,48 +364,24 @@ public:
     // when it opens): they are read once, not at every look.
     Q_INVOKABLE void refreshDesktopThemes();
 
-    QString taskbarAlignment() const { return m_taskbarAlignment; }
-    void setTaskbarAlignment(const QString& alignment);
-    QString taskbarPosition() const { return m_taskbarPosition; }
+    QString taskbarPosition() const { return m_taskbar.position; }
     void setTaskbarPosition(const QString& position);
-    bool endTask() const { return m_endTask; }
-    void setEndTask(bool on);
-    bool taskView() const { return m_taskView; }
-    void setTaskView(bool on);
-    QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
+    QString taskbarWindowsFrom() const { return m_taskbar.windowsFrom; }
     void setTaskbarWindowsFrom(const QString& value);
-    QString taskbarAppsOn() const { return m_taskbarAppsOn; }
+    QString taskbarAppsOn() const { return m_taskbar.appsOn; }
     void setTaskbarAppsOn(const QString& value);
-    QString taskbarClickActive() const { return m_taskbarClickActive; }
+    QString taskbarClickActive() const { return m_taskbar.clickActive; }
     void setTaskbarClickActive(const QString& value);
-    QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
+    QStringList taskbarTrayShown() const { return m_taskbar.trayShown; }
     // On the taskbar (at its end) or in the drawer.
     Q_INVOKABLE void setTrayIconShown(const QString& key, bool shown);
-    bool taskbarAttention() const { return m_taskbarAttention; }
-    void setTaskbarAttention(bool value);
-    bool taskbarBadges() const { return m_taskbarBadges; }
-    void setTaskbarBadges(bool value);
-    bool taskbarProgress() const { return m_taskbarProgress; }
-    void setTaskbarProgress(bool value);
     QString superNumberKeys() const { return m_superNumberKeys; }
     void setSuperNumberKeys(const QString& mode);
-    bool taskbarNumberHints() const { return m_taskbarNumberHints; }
-    void setTaskbarNumberHints(bool value);
-    bool taskbarAllScreens() const { return m_taskbarAllScreens; }
-    void setTaskbarAllScreens(bool on);
-    bool showDesktopCorner() const { return m_showDesktopCorner; }
-    void setShowDesktopCorner(bool on);
-    bool clockDate() const { return m_clockDate; }
-    void setClockDate(bool on);
-    bool clock24() const { return m_clock24; }
+    bool clock24() const { return m_clock.use24; }
     void setClock24(bool on);
     QString dateOrder() const { return m_dateOrder; }
     void setDateOrder(const QString& order);
-    bool clockSeconds() const { return m_clockSeconds; }
-    void setClockSeconds(bool on);
     QString timeFormat() const;
-    bool notificationCount() const { return m_notificationCount; }
-    void setNotificationCount(bool on);
     QString startIcon() const { return m_startIcon; }
     QString startIconSource() const { return m_startIconSource; }
     QString distributionName() const { return m_distribution.name; }
@@ -364,8 +392,6 @@ public:
     // The logo and the Start icon found again: once the icon theme is set
     // (Vela.Controls) and whenever it changes, a logo may be only there.
     void refreshStartIcon();
-    bool startPinned() const { return m_startPinned; }
-    void setStartPinned(bool on);
     QStringList startShortcuts() const { return m_startShortcuts; }
     QStringList startLetterFilter() const { return m_startLetterFilter; }
     Q_INVOKABLE void setStartShortcut(const QString& id, bool on);
@@ -373,22 +399,14 @@ public:
     QStringList startHidden() const { return m_startHidden; }
     // "Show": the app back in Start.
     Q_INVOKABLE void showInStart(const QString& desktopId);
-    bool rememberAppUsage() const { return m_rememberAppUsage; }
-    void setRememberAppUsage(bool on);
     // "Clear": Start forgets the launches made until now (start/usageClearedAt).
     Q_INVOKABLE void clearAppUsage();
-    bool desktopIcons() const { return m_desktopIcons; }
-    void setDesktopIcons(bool on);
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
     // Hides or shows again one entry, or several at once (a group's).
     Q_INVOKABLE void setMenuEntriesHidden(const QStringList& keys, bool hidden);
     // Every entry back.
     Q_INVOKABLE void showAllMenuEntries();
 
-    bool doNotDisturb() const { return m_doNotDisturb; }
-    void setDoNotDisturb(bool on);
-    bool silenceWhileSharing() const { return m_silenceWhileSharing; }
-    void setSilenceWhileSharing(bool on);
     bool batteryNotify() const { return m_batteryNotify; }
     void setBatteryNotify(bool on);
     int batteryLowLevel() const { return m_batteryLowLevel; }
@@ -399,11 +417,7 @@ public:
 
     int screenOffMinutes() const { return m_screenOffMinutes; }
     void setScreenOffMinutes(int minutes);
-    bool lockOnIdle() const { return m_lockOnIdle; }
-    void setLockOnIdle(bool on);
     QVariantList languages() const;
-    QString language() const { return m_language; }
-    void setLanguage(const QString& language);
     QString secretBackend() const { return m_secretBackend; }
     bool secretBackendConfigured() const { return m_secretBackendConfigured; }
     QStringList installedSecretBackends() const;
@@ -446,109 +460,52 @@ public:
     Q_INVOKABLE void removeKeyboardLayout(int index);
     Q_INVOKABLE void moveKeyboardLayoutUp(int index);
     int repeatDelay() const { return m_repeatDelay; }
-    QString capsKey() const;
-    QString composeKey() const;
-    QString cornerKeys() const;
-    QString numpadKeys() const;
-    void setCapsKey(const QString& value);
-    void setComposeKey(const QString& value);
-    void setCornerKeys(const QString& value);
-    void setNumpadKeys(const QString& value);
     QString keyboardOptions() const { return m_keyboardOptions.join(u','); }
     QString numLock() const { return m_numLock; }
-    bool capsLockOsd() const { return m_capsLockOsd; }
-    void setCapsLockOsd(bool on);
-    bool superOpensStart() const { return m_superOpensStart; }
-    void setSuperOpensStart(bool on);
     void setNumLock(const QString& mode);
     void setRepeatDelay(int ms);
     int repeatRate() const { return m_repeatRate; }
     void setRepeatRate(int perSecond);
 
-    bool nightLight() const { return m_nightLight; }
-    void setNightLight(bool on);
     int nightTemperature() const { return m_nightTemperature; }
     void setNightTemperature(int kelvin);
-    /** Whether Night Light uses Vulkan tinting instead of the DRM gamma LUT. */
-    bool nightNvidiaFix() const { return m_nightNvidiaFix; }
-    void setNightNvidiaFix(bool on);
-    QString nightSchedule() const { return m_nightSchedule; }
-    void setNightSchedule(const QString& schedule);
     QString nightFrom() const { return m_nightFrom; }
     void setNightFrom(const QString& time);
     QString nightTo() const { return m_nightTo; }
     void setNightTo(const QString& time);
     QString sunset() const { return m_sunset; }
     QString sunrise() const { return m_sunrise; }
-    bool tearing() const { return m_tearing; }
-    void setTearing(bool on);
-    QString vrr() const { return m_vrr; }
-    void setVrr(const QString& mode);
     QString directScanout() const { return m_directScanout; }
     void setDirectScanout(const QString& mode);
     bool scanoutOverridden() const { return m_scanoutOverridden; }
 
     bool magnifier() const { return m_magnifier; }
     void setMagnifier(bool on);
-    int magnifierStep() const { return m_magnifierStep; }
-    void setMagnifierStep(int percent);
-    bool colorFilter() const { return m_colorFilter; }
-    void setColorFilter(bool on);
-    QString colorFilterKind() const { return m_colorFilterKind; }
-    void setColorFilterKind(const QString& kind);
-    bool colorFilterShortcut() const { return m_colorFilterShortcut; }
-    void setColorFilterShortcut(bool on);
-    bool stickyKeys() const { return m_stickyKeys; }
-    void setStickyKeys(bool on);
-    bool animationEffects() const { return m_animationEffects; }
-    void setAnimationEffects(bool on);
     int animationDuration() const { return m_animationDuration; }
     void setAnimationDuration(int percent);
 
     int mouseSpeed() const { return m_mouseSpeed; }
     void setMouseSpeed(int value);
-    bool mousePrecision() const { return m_mousePrecision; }
-    void setMousePrecision(bool on);
     bool mouseLeftHanded() const { return m_mouseLeftHanded; }
     void setMouseLeftHanded(bool on);
     int wheelLines() const { return m_wheelLines; }
     void setWheelLines(int lines);
     bool hasTouchpad() const { return m_hasTouchpad; }
-    bool touchpad() const { return m_touchpad; }
-    void setTouchpad(bool on);
-    bool touchpadWithMouse() const { return m_touchpadWithMouse; }
-    void setTouchpadWithMouse(bool on);
     int touchpadSpeed() const { return m_touchpadSpeed; }
     void setTouchpadSpeed(int value);
-    bool touchpadTap() const { return m_touchpadTap; }
-    void setTouchpadTap(bool on);
-    bool touchpadNatural() const { return m_touchpadNatural; }
-    void setTouchpadNatural(bool on);
-    QString threeFingers() const { return m_threeFingers; }
-    void setThreeFingers(const QString& action);
-    QString fourFingers() const { return m_fourFingers; }
-    void setFourFingers(const QString& action);
 
-    bool touchscreen() const { return m_touchscreen; }
-    void setTouchscreen(bool value);
     QString touchscreenOutput() const { return m_touchscreenOutput; }
     void setTouchscreenOutput(const QString& value);
-    bool touchHold() const { return m_touchHold; }
-    void setTouchHold(bool value);
     int touchHoldTime() const { return m_touchHoldTime; }
     void setTouchHoldTime(int value);
     int touchDoubleTapTime() const { return m_touchDoubleTapTime; }
     void setTouchDoubleTapTime(int value);
     int touchTolerance() const { return m_touchTolerance; }
     void setTouchTolerance(int value);
-    bool touchIndicator() const { return m_touchIndicator; }
-    void setTouchIndicator(bool value);
     QVariantMap touchLimits() const;
     QVariantMap touchGestures() const { return m_touchGestures; }
     Q_INVOKABLE void setTouchGesture(const QString& key, const QString& action);
 
-    bool clipboardHistory() const { return m_clipboardHistory; }
-    void setClipboardHistory(bool on);
     // "Clear clipboard data": the history (except pinned items), in the shell.
     Q_INVOKABLE void clearClipboard();
 
@@ -589,6 +546,34 @@ signals:
     void saveErrorChanged();
 
 private:
+    static QString asText(bool on) { return on ? QStringLiteral("yes") : QStringLiteral("no"); }
+    static QString asText(int value) { return QString::number(value); }
+    static const QString& asText(const QString& value) { return value; }
+
+    // Notify the bindings even on a failed write, so they show the restored value.
+    template <typename T> void setShellValue(T& slot, const T& value, const QString& key, Changed notify)
+    {
+        if (slot != value) {
+            if (setShell(key, value)) {
+                slot = value;
+            }
+            (this->*notify)();
+        }
+    }
+
+    template <typename T>
+    void setCompositorValue(
+        T& slot, const T& value, const QString& key, const QString& text, Changed notify = &Preferences::inputChanged)
+    {
+        if (slot != value) {
+            const auto previous = slot;
+            slot = value;
+            keepOrRestore(saveCompositor({ { key, text } }), slot, previous);
+            (this->*notify)();
+        }
+    }
+    void setShellChoice(QString& slot, const QString& value, const QString& key, Changed notify,
+        std::initializer_list<const char*> choices);
     bool setShell(const QString& key, const QVariant& value);
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
@@ -604,11 +589,13 @@ private:
     // session's other apps told.
     void cursorChanged();
     void loadShell(const QSettings& settings);
+    void setStartOption(QStringList& current, const QStringList& known, const QString& key, const QString& id, bool on,
+        const QStringList& empty = {});
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
+    void setClampedNumber(int& slot, int requested, int value, const QString& key, Changed notify);
     bool markPowerDefaults();
-    bool saveCompositorKeys(const QStringList& keys); // the current values of these keys
     void noteSaveFailure();
     void publishSaveError();
     void clearSaveError();
@@ -620,11 +607,9 @@ private:
         }
         m_restoredFromFile = false;
     }
-    QString compositorValue(const QString& key) const;
     QStringList currentKeyboardOptions() const;
     void reloadCompositor(); // vela.conf and the compositor's state
     void readTouchSettings();
-    template <typename T> void setTouchValue(T& slot, const T& value, const QString& key, const QString& text);
 
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
@@ -676,21 +661,8 @@ private:
     QString m_accentSource = QStringLiteral("theme");
     QString m_appTheme;
     QString m_shellTheme;
-    QString m_taskbarAlignment;
-    QString m_taskbarPosition = QStringLiteral("bottom");
-    bool m_endTask = true;
-    bool m_taskView = true;
-    QString m_taskbarWindowsFrom = QStringLiteral("desktop");
-    QString m_taskbarAppsOn = QStringLiteral("all");
-    QString m_taskbarClickActive = QStringLiteral("previews");
-    QStringList m_taskbarTrayShown;
-    bool m_taskbarAttention = true;
-    bool m_taskbarBadges = true;
-    bool m_taskbarProgress = true;
+    vela::taskbar::Settings m_taskbar;
     QString m_superNumberKeys = QStringLiteral("apps");
-    bool m_taskbarNumberHints = true;
-    bool m_taskbarAllScreens = true;
-    bool m_showDesktopCorner = true;
     bool m_desktopIcons = true;
     QStringList m_hiddenMenuEntries;
     bool m_startPinned = true;
@@ -701,11 +673,8 @@ private:
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
     vela::start::Distribution m_distribution;
-    bool m_clockDate = true;
-    bool m_clock24 = true;
+    vela::clock::Settings m_clock;
     QString m_dateOrder;
-    bool m_clockSeconds = false;
-    bool m_notificationCount = true;
     bool m_doNotDisturb = false;
     bool m_silenceWhileSharing = true;
     bool m_batteryNotify = true;
@@ -725,7 +694,7 @@ private:
     QString m_numLock = QStringLiteral("off");
     bool m_capsLockOsd = true;
     bool m_superOpensStart = true;
-    void setKeyChoice(int control, const QString& value);
+    void setKeyChoice(KeyControl control, const QString& value);
     int m_repeatRate = 30;
     bool m_nightLight = false;
     int m_nightTemperature = 4200;
@@ -769,7 +738,7 @@ private:
     QVariantMap m_touchGestures;
 
     bool m_clipboardHistory = false;
-    QList<QPair<QString, QString>> m_compositor; // vela.conf, in file order
+    QHash<QString, QString> m_compositor;
     QFileSystemWatcher m_watcher;
     QFileSystemWatcher m_themesWatcher; // themes/ (watchThemes())
     QTimer m_themesDebounce;

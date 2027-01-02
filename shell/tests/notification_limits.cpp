@@ -8,7 +8,6 @@
 #include "notifications.h"
 #include "privatehome.h"
 
-#include <QGuiApplication>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -142,14 +141,7 @@ private slots:
 
 int main(int argc, char** argv)
 {
-    if (!isolate()) {
-        return 1;
-    }
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
-    NotificationLimitsTest test;
-    return QTest::qExec(&test, argc, argv);
+    return runShellTest<NotificationLimitsTest>(argc, argv);
 }
 
 #include "notification_limits.moc"

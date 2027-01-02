@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "touch_feedback.h"
+#include "listen.h"
 
 #include "scene/scene.h"
 #include "server.h"
@@ -142,9 +143,7 @@ void vela_touch_feedback_clear(struct vela_touch_feedback *feedback)
 
 void vela_touch_feedback_finish(struct vela_touch_feedback *feedback)
 {
-    if (feedback->timer) {
-        wl_event_source_remove(feedback->timer);
-    }
+    vela_remove_source(&feedback->timer);
     destroy_mark(&feedback->tab);
     for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
         destroy_mark(&feedback->dots[i]);

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include "vela/capture.h"
 
 #include <wayland-client.h>
@@ -294,12 +295,15 @@ bool WindowCapture::startPreview(quint64 token, const QString& id, bool screen)
     if (!source) {
         return false;
     }
-    auto* job = new Job;
-    job->owner = this;
-    job->token = token;
+    return beginCapture(source, { this, {}, nullptr, token });
+}
+
+bool WindowCapture::beginCapture(ext_image_capture_source_v1* source, Job request)
+{
+    auto* job = new Job(std::move(request));
     job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
     if (!job->capture) {
-        ext_image_capture_source_v1_destroy(source);
+        if (source) ext_image_capture_source_v1_destroy(source);
         delete job;
         return false;
     }
@@ -359,18 +363,10 @@ int WindowCapture::captureScreensFull()
         if (!native || !native->output()) {
             continue;
         }
-        auto* job = new Job;
-        job->owner = this;
-        job->full = true;
-        job->identifier = screen->name();
         auto* source = ext_output_image_capture_source_manager_v1_create_source(m_outputSources, native->output());
-        job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
-        if (!job->capture) {
-            if (source) ext_image_capture_source_v1_destroy(source);
-            delete job;
+        if (!beginCapture(source, { this, screen->name(), nullptr, 0, true })) {
             continue;
         }
-        m_jobs.append(job);
         ++count;
     }
     if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {

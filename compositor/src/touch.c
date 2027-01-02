@@ -121,11 +121,6 @@ struct vela_touch {
     struct wl_listener layout_change;
 };
 
-static uint32_t now_msec(void)
-{
-    return (uint32_t)(vela_now_ns() / VELA_NS_PER_MS);
-}
-
 // ---------------------------------------------------------------- devices --
 
 static struct vela_touch_device *device_of(struct vela_touch *touch, struct wlr_input_device *wlr)
@@ -219,7 +214,7 @@ static void op_abandon_press(void *data, uint32_t time_msec)
 static int handle_release_timer(void *data)
 {
     struct vela_touch *touch = data;
-    vela_touch_core_flush_release(&touch->core, now_msec());
+    vela_touch_core_flush_release(&touch->core, vela_now_msec());
     return 0;
 }
 
@@ -295,7 +290,7 @@ static void op_show_cursor(void *data)
 static int handle_press_timer(void *data)
 {
     struct vela_touch_device *device = data;
-    vela_touch_sequence_tick(&device->touch->core, &device->sequence, now_msec());
+    vela_touch_sequence_tick(&device->touch->core, &device->sequence, vela_now_msec());
     return 0;
 }
 
@@ -378,7 +373,8 @@ static void ring_sync(struct vela_touch_device *device)
     touch->ring_device = device;
     vela_tree_set_output_box(touch->ring, device->output_box);
     // From the finger's touch down, on the frames' clock.
-    touch->ring_start_ms = (double)vela_now_ns() / 1e6 - (double)(uint32_t)(now_msec() - sequence->press.time_msec);
+    touch->ring_start_ms =
+        (double)vela_now_ns() / 1e6 - (double)(uint32_t)(vela_now_msec() - sequence->press.time_msec);
     touch->ring_hold_ms = sequence->settings.hold_ms;
     // The accent fills a light track, so that it shows on any window.
     const struct wlr_render_color accent = server->accent;
@@ -435,7 +431,7 @@ static void op_schedule(void *data, struct vela_touch_sequence *sequence)
             return;
         }
     }
-    int32_t wait = (int32_t)(when - now_msec());
+    int32_t wait = (int32_t)(when - vela_now_msec());
     if (wl_event_source_timer_update(device->press_timer, wait > 0 ? wait : 1) < 0 && sequence->edge.count) {
         vela_touch_sequence_tick(&device->touch->core, sequence, when);
     }
@@ -474,7 +470,7 @@ static struct touch_destination destination_at(
 static void handle_target_unmap(struct wl_listener *listener, void *data)
 {
     struct vela_touch_device *device = wl_container_of(listener, device, target_unmap);
-    vela_touch_sequence_take_back(&device->touch->core, &device->sequence, now_msec());
+    vela_touch_sequence_take_back(&device->touch->core, &device->sequence, vela_now_msec());
 }
 
 static bool op_same_target(void *data, const struct vela_touch_sequence *sequence, double lx, double ly, bool scroll)
@@ -709,7 +705,7 @@ void vela_touch_cancel_gestures(struct vela_touch *touch)
     if (!touch || wl_list_empty(&touch->devices)) {
         return;
     }
-    uint32_t time_msec = now_msec();
+    uint32_t time_msec = vela_now_msec();
     struct vela_touch_device *device;
     wl_list_for_each(device, &touch->devices, link)
     {
@@ -847,7 +843,7 @@ void vela_touch_cancel_all(struct vela_touch *touch)
     if (!touch) {
         return;
     }
-    uint32_t time_msec = now_msec();
+    uint32_t time_msec = vela_now_msec();
     struct vela_touch_device *device;
     wl_list_for_each(device, &touch->devices, link)
     {
@@ -1115,10 +1111,10 @@ static void remap(struct vela_touch *touch)
         if (!changed) {
             continue;
         }
-        vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
+        vela_touch_sequence_take_back(&touch->core, &device->sequence, vela_now_msec());
         vela_touch_feedback_clear(&device->feedback);
         if (device->tablet) {
-            vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
+            vela_touch_pen_cancel(&touch->core, &device->pen, vela_now_msec());
             if (mapped != device->output || (mapped && mapped->transform != device->output_transform)) {
                 device->pen_axes = 0;
             }
@@ -1215,7 +1211,7 @@ static void stop_listening(struct vela_touch *touch)
         wl_list_remove(&listeners[i]->link);
     }
     if (touch->release_timer) {
-        vela_touch_core_flush_release(&touch->core, now_msec());
+        vela_touch_core_flush_release(&touch->core, vela_now_msec());
         wl_event_source_remove(touch->release_timer);
         touch->release_timer = NULL;
     }
@@ -1227,14 +1223,12 @@ static void device_destroy(struct vela_touch_device *device, bool notify)
     if (notify) {
         // Unplugged with fingers down or the pen's buttons held: nothing
         // stays stuck (§10).
-        vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
+        vela_touch_sequence_take_back(&touch->core, &device->sequence, vela_now_msec());
         if (device->tablet) {
-            vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
+            vela_touch_pen_cancel(&touch->core, &device->pen, vela_now_msec());
         }
     }
-    if (device->press_timer) {
-        wl_event_source_remove(device->press_timer);
-    }
+    vela_remove_source(&device->press_timer);
     vela_touch_feedback_finish(&device->feedback);
     if (touch->ring_device == device) {
         ring_hide(touch);
@@ -1360,7 +1354,7 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
     if (!finger) {
         return false;
     }
-    uint32_t time_msec = now_msec();
+    uint32_t time_msec = vela_now_msec();
     // A tap's release still waiting holds the pointer no longer; anything
     // else holding it (the mouse, the pen, another touchscreen's finger)
     // keeps the finger the app's.
@@ -1403,7 +1397,7 @@ bool vela_touch_admit_mouse_button(struct vela_touch *touch, uint32_t button, bo
     if (!vela_pointer_owner_press(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE, button)) {
         return false;
     }
-    vela_touch_core_end_scroll(&touch->core, now_msec());
+    vela_touch_core_end_scroll(&touch->core, vela_now_msec());
     return true;
 }
 
@@ -1416,7 +1410,7 @@ bool vela_touch_admit_mouse_motion(struct vela_touch *touch)
         return false;
     }
     // Before the pointer moves: the stop reaches what the fingers scrolled.
-    vela_touch_core_end_scroll(&touch->core, now_msec());
+    vela_touch_core_end_scroll(&touch->core, vela_now_msec());
     return true;
 }
 
@@ -1471,8 +1465,6 @@ void vela_touch_destroy(struct vela_touch *touch)
         device_destroy(device, false);
     }
     stop_listening(touch);
-    if (touch->release_timer) {
-        wl_event_source_remove(touch->release_timer);
-    }
+    vela_remove_source(&touch->release_timer);
     free(touch);
 }

@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include "clockformat.h"
+#include "../../common/taskbarsettings.h"
+
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QTimer>
@@ -79,26 +82,26 @@ public:
     explicit Config(QObject* parent = nullptr);
 
     QString wallpaper() const { return m_wallpaper; }
-    QString taskbarAlignment() const { return m_taskbarAlignment; }
-    QString taskbarPosition() const { return m_taskbarPosition; }
-    bool endTask() const { return m_endTask; }
-    bool taskView() const { return m_taskView; }
-    QString taskbarWindowsFrom() const { return m_taskbarWindowsFrom; }
-    QString taskbarAppsOn() const { return m_taskbarAppsOn; }
-    QString taskbarClickActive() const { return m_taskbarClickActive; }
-    QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
+    QString taskbarAlignment() const { return m_taskbar.alignment; }
+    QString taskbarPosition() const { return m_taskbar.position; }
+    bool endTask() const { return m_taskbar.endTask; }
+    bool taskView() const { return m_taskbar.taskView; }
+    QString taskbarWindowsFrom() const { return m_taskbar.windowsFrom; }
+    QString taskbarAppsOn() const { return m_taskbar.appsOn; }
+    QString taskbarClickActive() const { return m_taskbar.clickActive; }
+    QStringList taskbarTrayShown() const { return m_taskbar.trayShown; }
     // Saves taskbar/trayShown; taskbarChanged follows once written.
     Q_INVOKABLE bool setTaskbarTrayShown(const QStringList& keys);
     // Hides an app from Start, or shows it again; false if it couldn't be
     // saved.
     Q_INVOKABLE bool setStartHidden(const QString& desktopId, bool hidden);
-    bool taskbarAttention() const { return m_taskbarAttention; }
-    bool taskbarBadges() const { return m_taskbarBadges; }
-    bool taskbarProgress() const { return m_taskbarProgress; }
-    bool taskbarNumberHints() const { return m_taskbarNumberHints; }
-    bool taskbarAllScreens() const { return m_taskbarAllScreens; }
+    bool taskbarAttention() const { return m_taskbar.attention; }
+    bool taskbarBadges() const { return m_taskbar.badges; }
+    bool taskbarProgress() const { return m_taskbar.progress; }
+    bool taskbarNumberHints() const { return m_taskbar.numberHints; }
+    bool taskbarAllScreens() const { return m_taskbar.allScreens; }
     QString primaryOutput() const { return m_primaryOutput; }
-    bool showDesktopCorner() const { return m_showDesktopCorner; }
+    bool showDesktopCorner() const { return m_taskbar.showDesktopCorner; }
     bool clipboardHistory() const { return m_clipboardHistory; }
     // Start's usage ranking (docs/start-menu.md §4.2): on, and the time
     // "Clear" was last pressed (seconds since the epoch, 0 never).
@@ -110,9 +113,9 @@ public:
     QStringList startLetterFilter() const { return m_startLetterFilter; }
     QString startIconSource() const { return m_startIconSource; }
     int startIconRevision() const { return m_startIconRevision; }
-    bool clockDate() const { return m_clockDate; }
-    bool clockSeconds() const { return m_clockSeconds; }
-    bool notificationCount() const { return m_notificationCount; }
+    bool clockDate() const { return m_clock.showDate; }
+    bool clockSeconds() const { return m_clock.showSeconds; }
+    bool notificationCount() const { return m_clock.notificationCount; }
     QString timeFormat() const;
     QString clockFormat() const;
     bool doNotDisturb() const { return m_doNotDisturb; }
@@ -158,21 +161,8 @@ private:
     QTimer m_debounce;
     QString m_path;
     QString m_wallpaper;
-    QString m_taskbarAlignment;
-    QString m_taskbarPosition = QStringLiteral("bottom");
+    vela::taskbar::Settings m_taskbar;
     QString m_primaryOutput;
-    bool m_endTask = true;
-    bool m_taskView = true;
-    QString m_taskbarWindowsFrom = QStringLiteral("desktop");
-    QString m_taskbarAppsOn = QStringLiteral("all");
-    QString m_taskbarClickActive = QStringLiteral("previews");
-    QStringList m_taskbarTrayShown;
-    bool m_taskbarAttention = true;
-    bool m_taskbarBadges = true;
-    bool m_taskbarProgress = true;
-    bool m_taskbarNumberHints = true;
-    bool m_taskbarAllScreens = true;
-    bool m_showDesktopCorner = true;
     bool m_clipboardHistory = false;
     bool m_rememberAppUsage = true;
     qint64 m_appUsageClearedAt = 0;
@@ -186,10 +176,7 @@ private:
     QString m_watchedPicture;
     bool m_pictureTouched = false;
     void watchPicture();
-    bool m_clockDate = true;
-    bool m_clock24 = true;
-    bool m_clockSeconds = false;
-    bool m_notificationCount = true;
+    vela::clock::Settings m_clock;
     bool m_doNotDisturb = false;
     bool m_silenceWhileSharing = true;
     bool m_batteryNotify = true;

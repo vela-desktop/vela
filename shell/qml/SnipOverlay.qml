@@ -169,23 +169,14 @@ Window {
                 }
             }
             Rectangle { width: 1; height: 24; anchors.verticalCenter: parent.verticalCenter; color: Theme.stroke }
-            Fill {
+            CloseButton {
                 width: 40
                 height: 36
                 radius: Theme.nested(Theme.radiusOverlay, 8, Theme.radius)
-                color: closeMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                Text {
-                    anchors.centerIn: parent
-                    text: "✕"
-                    color: Theme.text
-                    font.pixelSize: 13
-                }
-                MouseArea {
-                    id: closeMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    onClicked: Snip.cancel()
-                }
+                color: hovered ? Theme.subtleHover : Theme.subtleRest
+                ink: Theme.text
+                pixelSize: 13
+                onClicked: Snip.cancel()
             }
         }
     }

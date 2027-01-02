@@ -1,18 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "test_check.h"
 #include "render/cursor_policy.h"
 #include <wlr/render/allocator.h>
 #include <stdio.h>
-
-// Always-on assertions: release CI builds often define NDEBUG, which would
-// otherwise skip every check in this test (and trigger unused-variable errors).
-#define CHECK(expr)                                                                                                    \
-    do {                                                                                                               \
-        if (!(expr)) {                                                                                                 \
-            fprintf(stderr, "cursor policy failed: %s at line %d\n", #expr, __LINE__);                                 \
-            return 1;                                                                                                  \
-        }                                                                                                              \
-    } while (0)
 
 int main(void)
 {

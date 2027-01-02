@@ -7,6 +7,7 @@
 #include "newitem.h"
 #include "permanentremoval.h"
 #include "../../common/executablefile.h"
+#include "../../common/filemenu.h"
 
 #include "appmodel.h"
 #include "foldermodel.h"
@@ -65,6 +66,21 @@
 #include <utility>
 
 namespace {
+
+QString itemCount(qsizetype count)
+{
+    return count == 1 ? QCoreApplication::translate("Files", "1 item")
+                      : QCoreApplication::translate("Files", "%1 items").arg(count);
+}
+
+void dismissLater(QPointer<FileOps> self, int id, int delay = 1500)
+{
+    if (self) {
+        QTimer::singleShot(delay, self, [self, id] {
+            if (self) self->dismissJob(id);
+        });
+    }
+}
 
 // For KeepAwake, seen by every user of the computer.
 QString awakeReason()
@@ -682,6 +698,19 @@ struct FileOps::Job {
     QString destination;
     std::shared_ptr<vela::files::DeviceLocks> deviceLocks;
     std::atomic<bool> cancelled { false };
+
+    // The worker only queues updates. Check the owner on the application thread.
+    auto reporter(QPointer<FileOps> self) const
+    {
+        return [self, jobId = id](qint64 progress, qint64 size, QString name, bool complete, QString failure) {
+            QMetaObject::invokeMethod(
+                qApp,
+                [=] {
+                    if (self) self->updateJob(jobId, progress, size, name, complete, failure);
+                },
+                Qt::QueuedConnection);
+        };
+    }
 };
 
 // A stable item model: ordinary progress emits dataChanged for one row,
@@ -1532,13 +1561,11 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         // while the transfer is waiting in the worker queue.
         m_pendingCuts.insert(*transfer.cutRevision);
     }
-    const int count = int(transfer.sources.size());
     const QString where = QFileInfo(transfer.directory).fileName().isEmpty() ? transfer.directory
                                                                               : QFileInfo(transfer.directory).fileName();
     // The title sentence by sentence, so each language puts the parts in
     // order.
-    const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
-                                     : QCoreApplication::translate("Files", "%1 items").arg(count);
+    const QString items = itemCount(transfer.sources.size());
     const QString title = (transfer.move ? QCoreApplication::translate("Files", "Moving %1 to %2")
                                          : QCoreApplication::translate("Files", "Copying %1 to %2"))
                               .arg(items, where);
@@ -1547,16 +1574,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
     job->deviceLocks = std::move(locks);
 
     QPointer<FileOps> self(this);
-    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
-        QMetaObject::invokeMethod(
-            qApp,
-            [=] {
-                if (self) {
-                    self->updateJob(id, done, total, current, finished, error);
-                }
-            },
-            Qt::QueuedConnection);
-    };
+    const auto post = job->reporter(self);
     auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
     pool.start([self, job, transfer, policy, post] {
         const KeepAwake awake(awakeReason());
@@ -2491,14 +2509,8 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
                 if (!firstArrived.isEmpty()) {
                     emit self->created(firstArrived, false, request, arrivalKey);
                 }
-                // Finished fine: the panel disappears by itself after a
-                // moment.
                 if (ok) {
-                    QTimer::singleShot(1500, self, [self, id] {
-                        if (self) {
-                            self->dismissJob(id);
-                        }
-                    });
+                    dismissLater(self, id);
                 }
             },
             Qt::QueuedConnection);
@@ -2546,61 +2558,26 @@ QVariantList FileOps::appsFor(const QString& path) const
 
 // ----------------------------------------------------------- clipboard --
 
-namespace {
-
-void putFiles(const QStringList& paths, bool cut)
-{
-    QList<QUrl> urls;
-    QByteArray gnome = cut ? "cut" : "copy";
-    for (const QString& path : paths) {
-        const QUrl url = QUrl::fromLocalFile(path);
-        urls.append(url);
-        gnome += '\n' + url.toEncoded();
-    }
-    if (urls.isEmpty()) {
-        return;
-    }
-    auto* mime = new QMimeData;
-    mime->setUrls(urls);
-    // Like Dolphin and Nautilus: they say whether it's "cut" or "copy".
-    mime->setData(QStringLiteral("application/x-kde-cutselection"), cut ? "1" : "0");
-    mime->setData(QStringLiteral("x-special/gnome-copied-files"), gnome);
-    QGuiApplication::clipboard()->setMimeData(mime);
-}
-
-bool clipboardIsCut(const QMimeData* mime)
-{
-    return mime->data(QStringLiteral("application/x-kde-cutselection")) == "1"
-        || mime->data(QStringLiteral("x-special/gnome-copied-files")).startsWith("cut");
-}
-
-} // namespace
-
 void FileOps::copy(const QStringList& paths)
 {
-    putFiles(paths, false);
+    vela::files::putFiles(paths, false);
 }
 
 void FileOps::cut(const QStringList& paths)
 {
-    putFiles(paths, true);
+    vela::files::putFiles(paths, true);
 }
 
 bool FileOps::canPaste() const
 {
-    const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
-    if (!mime || !mime->hasUrls()) {
-        return false;
-    }
-    const QList<QUrl> urls = mime->urls();
-    return std::any_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
+    return vela::files::canPaste();
 }
 
 QSet<QString> FileOps::cutPaths() const
 {
     QSet<QString> out;
     const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
-    if (mime && mime->hasUrls() && clipboardIsCut(mime)) {
+    if (mime && mime->hasUrls() && vela::files::clipboardIsCut(mime)) {
         const auto urls = mime->urls();
         for (const QUrl& url : urls) {
             if (url.isLocalFile()) {
@@ -2626,7 +2603,7 @@ void FileOps::paste(const QString& directory, const QString& request, const QStr
     transfer.directory = directory;
     transfer.request = request;
     transfer.destination = destination;
-    transfer.move = clipboardIsCut(mime);
+    transfer.move = vela::files::clipboardIsCut(mime);
     if (transfer.move && m_pendingCuts.contains(m_clipboardRevision)) {
         return;
     }
@@ -2783,22 +2760,7 @@ QString FileOps::documentCreated(
 
 QVariantList FileOps::templates() const
 {
-    QVariantList out;
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::TemplatesLocation);
-    if (dir.isEmpty() || QDir(dir) == QDir::home()) {
-        return out;
-    }
-    static const QMimeDatabase mimes;
-    for (const QFileInfo& info : QDir(dir).entryInfoList(QDir::Files, QDir::Name)) {
-        const auto key = vela::files::removal::entryKey(info.absoluteFilePath());
-        if (key.isEmpty()) {
-            continue;
-        }
-        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() }, { QStringLiteral("key"), key },
-            { QStringLiteral("icon"), mimes.mimeTypeForFile(info).iconName() },
-            { QStringLiteral("path"), info.absoluteFilePath() } });
-    }
-    return out;
+    return vela::files::templates();
 }
 
 QVariantMap FileOps::rename(const QString& path, const QString& newName, const QString& key)
@@ -2856,22 +2818,11 @@ void FileOps::trash(const QStringList& paths, const QVariant& snapshot)
     if (targets.isEmpty()) {
         return;
     }
-    const int count = int(paths.size());
-    const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
-                                     : QCoreApplication::translate("Files", "%1 items").arg(count);
+    const QString items = itemCount(paths.size());
     auto job = createJob(QCoreApplication::translate("Files", "Moving %1 to Recycle Bin").arg(items),
         QCoreApplication::translate("Files", "Moved %1 to Recycle Bin").arg(items), paths);
     QPointer<FileOps> self(this);
-    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
-        QMetaObject::invokeMethod(
-            qApp,
-            [=] {
-                if (self) {
-                    self->updateJob(id, done, total, current, finished, error);
-                }
-            },
-            Qt::QueuedConnection);
-    };
+    const auto post = job->reporter(self);
     // Ctrl+Z pressed before this ends waits for its step (undo()).
     auto result = std::make_shared<UndoStep>();
     m_pendingTrash.append(result);
@@ -2926,11 +2877,7 @@ void FileOps::trash(const QStringList& paths, const QVariant& snapshot)
                     }
                 }
                 if (ok) {
-                    QTimer::singleShot(1500, self, [self, id] {
-                        if (self) {
-                            self->dismissJob(id);
-                        }
-                    });
+                    dismissLater(self, id);
                 }
             },
             Qt::QueuedConnection);
@@ -3029,8 +2976,7 @@ void FileOps::deletePermanently(const QVariant& value)
         paths.append(target.path);
     }
     const auto count = paths.size();
-    const QString items = count == 1 ? QCoreApplication::translate("Files", "1 item")
-                                     : QCoreApplication::translate("Files", "%1 items").arg(count);
+    const QString items = itemCount(count);
     auto job = createJob(QCoreApplication::translate("Files", "Deleting %1").arg(items),
         QCoreApplication::translate("Files", "Deleted %1").arg(items), paths);
     QPointer<FileOps> self(this);
@@ -3061,11 +3007,7 @@ void FileOps::deletePermanently(const QVariant& value)
                 job->deletionResults = report.rows;
                 self->updateJob(job->id, report.completed, count, {}, true, report.error);
                 if (report.error.isEmpty()) {
-                    QTimer::singleShot(5000, self, [self, id = job->id] {
-                        if (self) {
-                            self->dismissJob(id);
-                        }
-                    });
+                    dismissLater(self, job->id, 5000);
                 }
             });
         };
@@ -3283,16 +3225,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
     bool fromDesktop)
 {
     QPointer<FileOps> self(this);
-    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
-        QMetaObject::invokeMethod(
-            qApp,
-            [=] {
-                if (self) {
-                    self->updateJob(id, done, total, current, finished, error);
-                }
-            },
-            Qt::QueuedConnection);
-    };
+    const auto post = job->reporter(self);
     m_transferPool.start([self, job, arguments, destination, output, current, undoLabel, failure, post, extracting,
                              request, keys, fromDesktop] {
         const KeepAwake awake(awakeReason());
@@ -3483,11 +3416,7 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                 const auto key = vela::files::removal::entryKey(item.identity);
                 self->pushUndo(step, fromDesktop, key);
                 emit self->created(output, false, request, key);
-                QTimer::singleShot(1500, self, [self, id] {
-                    if (self) {
-                        self->dismissJob(id);
-                    }
-                });
+                dismissLater(self, id);
             },
             Qt::QueuedConnection);
     });

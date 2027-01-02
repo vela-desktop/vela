@@ -77,14 +77,17 @@ class X11(unittest.TestCase):
         self.vela.keys("alt+F4")
         self.vela.wait_for(lambda s: not s.has(window), what="the X11 window closed")
 
+    def open_x11_xid(self, name, *args):
+        path = os.path.join(self.vela.directory, f"{name}-xid")
+        view_id = self.open_x11("--id-file", path, *args)
+        with open(path, encoding="ascii") as xid_file:
+            return view_id, xid_file.read().strip()
+
     def x11_control(self, *args):
         subprocess.run([tool("vela-x11"), *map(str, args)], env=self.env, check=True)
 
     def test_background_activation_does_not_interrupt_fullscreen(self):
-        path = os.path.join(self.vela.directory, "background-xid")
-        background = self.open_x11("--id-file", path, 300, 200)
-        with open(path, encoding="ascii") as xid_file:
-            xid = xid_file.read().strip()
+        background, xid = self.open_x11_xid("background", 300, 200)
         for x11 in (False, True):
             with self.subTest(x11_game=x11):
                 command = [tool("vela-x11"), "--start-fullscreen", "640", "480"] if x11 else [
@@ -156,11 +159,8 @@ class X11(unittest.TestCase):
         # XRandR root must have an origin at zero and include both displays.
         # The previously failing layout exposed (0,-1080) to XWayland and
         # left Isaac rendering at the upper monitor's 1920x1080 resolution.
-        path = os.path.join(self.vela.directory, "negative-output-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000",
-                                "--start-fullscreen", 300, 200)
-        with open(path, encoding="ascii") as f:
-            xid = f.read().strip()
+        view_id, xid = self.open_x11_xid("negative-output", "--wine-style", "0x96000000",
+                                         "--start-fullscreen", 300, 200)
         self.vela.command("test-output add 1920x1080")
         self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second Xwayland output")
         self.vela.randr("--output", "HEADLESS-2", "--pos", "0,-1080", "--scale", "1")
@@ -354,10 +354,7 @@ class X11(unittest.TestCase):
     def test_wine_popup_to_decorated_restores_fullscreen(self):
         # Wine can toggle a Windows fullscreen popup into a normal decorated
         # window without sending an EWMH fullscreen request or X11 resize.
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x96000000", 300, 200)
         self.x11_control("--fullscreen", xid, "on")
         self.vela.wait_for(lambda state: state.window(view_id)["fullscreen"], what="fullscreen popup")
         self.assert_x11_geometry_matches(view_id, xid)
@@ -376,10 +373,7 @@ class X11(unittest.TestCase):
         self.assert_x11_geometry_matches(view_id, xid)
 
     def test_managed_x11_maximize_and_restore_sync_native_position(self):
-        path = os.path.join(self.vela.directory, "maximize-xid")
-        view_id = self.open_x11("--id-file", path, 400, 320)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("maximize", 400, 320)
         self.vela.keys("super+Up")
         self.vela.wait_for(lambda state: state.window(view_id)["maximized"], what="maximized X11 window")
         self.assert_x11_geometry_matches(view_id, xid)
@@ -467,10 +461,7 @@ class X11(unittest.TestCase):
     def test_wine_intermediate_style_does_not_disarm_return(self):
         # Between WS_OVERLAPPEDWINDOW and WS_POPUP Wine may publish a style
         # which is neither decorated nor popup.
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x96000000", 300, 200)
         self.x11_control("--fullscreen", xid, "on")
         self.vela.wait_for(lambda s: s.window(view_id)["fullscreen"], what="fullscreen popup")
         self.x11_control("--set-wine-style", xid, "0x16cf0000")
@@ -482,12 +473,9 @@ class X11(unittest.TestCase):
                            what="Wine popup return after intermediate style")
 
     def test_wine_initial_fullscreen_size_restores_to_window(self):
-        path = os.path.join(self.vela.directory, "wine-xid")
         output = self.vela.state().output
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000",
-                                "--start-fullscreen", output["w"], output["h"])
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x96000000",
+                                         "--start-fullscreen", output["w"], output["h"])
         self.vela.wait_for(lambda state: state.window(view_id)["fullscreen"],
                            what="window launched in fullscreen")
         self.x11_control("--set-wine-style", xid, "0x16cf0000")
@@ -497,18 +485,12 @@ class X11(unittest.TestCase):
         self.assertLess(state.window(view_id)["h"], output["h"])
 
     def test_wine_popup_is_not_automatically_fullscreen(self):
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x16cf0000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x16cf0000", 300, 200)
         self.x11_control("--set-wine-style", xid, "0x96000000")
         self.assert_fullscreen_remains(view_id, False)
 
     def test_wine_manual_fullscreen_override_clears_restore_hint(self):
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x96000000", 300, 200)
         self.x11_control("--fullscreen", xid, "on")
         self.vela.wait_for(lambda s: s.window(view_id)["fullscreen"], what="fullscreen Wine window")
         self.x11_control("--set-wine-style", xid, "0x16cf0000")
@@ -524,10 +506,7 @@ class X11(unittest.TestCase):
         self.assert_fullscreen_remains(view_id, False)
 
     def test_wine_deleted_style_invalidates_transition(self):
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x96000000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x96000000", 300, 200)
         self.x11_control("--delete-wine-style", xid)
         # Do not infer a transition from a missing/unknown previous style.
         self.assert_fullscreen_remains(view_id, False)
@@ -535,10 +514,7 @@ class X11(unittest.TestCase):
         self.assert_fullscreen_remains(view_id, False)
 
     def test_wine_non_popup_changes_do_not_override_fullscreen(self):
-        path = os.path.join(self.vela.directory, "wine-xid")
-        view_id = self.open_x11("--id-file", path, "--wine-style", "0x16cf0000", 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        view_id, xid = self.open_x11_xid("wine", "--wine-style", "0x16cf0000", 300, 200)
         self.x11_control("--fullscreen", xid, "on")
         self.vela.wait_for(lambda state: state.window(view_id)["fullscreen"], what="fullscreen window")
         # Changing unrelated style bits must not cancel fullscreen.
@@ -616,10 +592,7 @@ class X11(unittest.TestCase):
     def test_x11_override_redirect_switches_kind_without_unmapping(self):
         """An already mapped X11 surface can become unmanaged and managed
         again without a new Wayland buffer or an X11 unmap/map cycle."""
-        path = os.path.join(self.vela.directory, "override-redirect-xid")
-        original = self.open_x11("--id-file", path, 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        original, xid = self.open_x11_xid("override-redirect", 300, 200)
 
         position = self.vela.state().window(original)
         point = (position["x"] + 150, position["y"] + position["h"] - 60)
@@ -651,10 +624,7 @@ class X11(unittest.TestCase):
         """A newly BELOW window stops taking focus and Alt+Tab can return
         to it after BELOW is removed; SKIP_TASKBAR updates do not unmap it."""
         first = self.open_x11(320, 240)
-        path = os.path.join(self.vela.directory, "below-xid")
-        second = self.open_x11("--id-file", path, 300, 200)
-        with open(path, encoding="ascii") as xids:
-            xid = xids.read().strip()
+        second, xid = self.open_x11_xid("below", 300, 200)
         self.vela.wait_for(lambda s: s["focused"] == second,
                            what="second X11 window initially receives focus")
 
@@ -765,12 +735,6 @@ class X11(unittest.TestCase):
     # Minimized state (issue #383). Wine asks for IconicState when a game
     # loses focus and ignores WM_TAKE_FOCUS until WM_STATE answers, so every
     # minimize and restore must reach the X11 properties.
-
-    def open_x11_xid(self, name, *args):
-        path = os.path.join(self.vela.directory, f"{name}-xid")
-        view_id = self.open_x11("--id-file", path, *args)
-        with open(path, encoding="ascii") as xid_file:
-            return view_id, xid_file.read().strip()
 
     def wait_wm_state(self, xid, expected, what):
         # WM_STATE and _NET_WM_STATE_HIDDEN together, as "iconic hidden".

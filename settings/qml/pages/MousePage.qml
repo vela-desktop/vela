@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 // Bluetooth & devices > Mouse, like Windows 11: primary button, pointer speed,
 // "Enhance pointer precision", lines per wheel notch. The compositor applies
@@ -19,18 +18,11 @@ Page {
             currentIndex: page.prefs.mouseLeftHanded ? 1 : 0
             onChosen: index => page.prefs.mouseLeftHanded = index === 1
         }
-        Card {
+        IntegerCard {
             icon: "transform-move"
             title: qsTr("Mouse pointer speed")
-            trailing: Slider {
-                width: 220
-                from: 1
-                to: 20
-                stepSize: 1
-                live: false
-                value: page.prefs.mouseSpeed
-                onReleased: value => page.prefs.mouseSpeed = Math.round(value)
-            }
+            value: page.prefs.mouseSpeed
+            onReleased: value => page.prefs.mouseSpeed = value
         }
         SwitchRow {
             icon: "edit-select"
@@ -43,37 +35,26 @@ Page {
 
     CardGroup {
         title: qsTr("Scrolling")
-        Card {
+        IntegerCard {
             icon: "input-mouse"
             title: qsTr("Lines to scroll at a time")
             description: qsTr("For each notch of the wheel")
-            trailing: Slider {
-                width: 220
-                from: 1
-                to: 20
-                stepSize: 1
-                live: false
-                value: page.prefs.wheelLines
-                onReleased: value => page.prefs.wheelLines = Math.round(value)
-            }
+            value: page.prefs.wheelLines
+            onReleased: value => page.prefs.wheelLines = value
         }
     }
 
     CardGroup {
         title: qsTr("Related settings")
-        LinkCard {
+        PageLink {
             visible: page.prefs.hasTouchpad
-            icon: "input-touchpad"
-            title: qsTr("Touchpad")
+            destination: "touchpad"
             description: qsTr("Taps, gestures, scrolling")
-            onClicked: root.navigate("touchpad")
         }
         TouchLink {}
-        LinkCard {
-            icon: "preferences-desktop-accessibility"
-            title: qsTr("Accessibility")
+        PageLink {
+            destination: "accessibility"
             description: qsTr("Magnifier, color filters, sticky keys")
-            onClicked: root.navigate("accessibility")
         }
     }
 }

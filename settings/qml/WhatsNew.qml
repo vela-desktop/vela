@@ -30,20 +30,17 @@ CardGroup {
                     required property var modelData
                     width: parent.width
                     spacing: 4
-                    Text {
+                    BodyText {
                         width: parent.width
                         text: qsTr("Vela %1").arg(modelData.version)
                         textFormat: Text.PlainText
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         font.weight: Font.DemiBold
                     }
-                    Text {
+                    BodyText {
                         width: parent.width
                         text: modelData.text
                         textFormat: Text.PlainText
                         color: Theme.textSecondary
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
                 }
@@ -63,34 +60,29 @@ CardGroup {
                     required property var modelData
                     width: parent.width
                     height: Math.max(summary.height, hash.height)
-                    Text {
+                    BodyText {
                         id: summary
                         width: parent.width - hash.width - 16
                         text: modelData.summary
                         textFormat: Text.PlainText
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.Wrap
                     }
-                    Text {
+                    CaptionText {
                         id: hash
                         anchors.right: parent.right
                         text: modelData.commit.slice(0, 7)
                         textFormat: Text.PlainText
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                         font.family: "monospace"
                     }
                 }
             }
-            Text {
+            BodyText {
                 objectName: "more"
                 visible: group.more > 0
                 width: parent.width
                 text: qsTr("and %n more", "", group.more)
                 textFormat: Text.PlainText
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
         }
     }

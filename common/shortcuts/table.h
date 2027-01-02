@@ -92,7 +92,4 @@ const struct vela_binding *vela_binding_find(
 // The first row of any stage, or NULL: whether Vela takes the combination.
 const struct vela_binding *vela_binding_taken(const struct vela_press *press, const struct vela_modes *modes);
 
-// The rows, for the tests.
-const struct vela_binding *vela_bindings_table(size_t *count);
-
 #endif

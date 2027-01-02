@@ -63,14 +63,13 @@ Item {
         anchors { fill: parent; margins: 16 }
         visible: pane.mode === "preview"
 
-        Text {
+        BodyText {
             anchors.centerIn: parent
             width: parent.width
             visible: !pane.file
             text: pane.count > 1 ? qsTr("%n item(s) selected", "", pane.count)
                 : qsTr("Select a file to preview.")
             color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
         }
@@ -94,14 +93,13 @@ Item {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             WheelScroll {}
-            Text {
+            CaptionText {
                 id: textView
                 width: parent.width
                 text: pane.text
                 textFormat: Text.PlainText
                 color: Theme.text
                 font.family: "monospace"
-                font.pixelSize: Theme.fontCaption
                 wrapMode: Text.WrapAnywhere
             }
         }
@@ -131,12 +129,11 @@ Item {
                     source: pane.file ? Theme.fileIcons + encodeURIComponent(pane.info.icon) : ""
                 }
             }
-            Text {
+            BodyText {
                 width: parent.width
                 text: pane.file ? qsTr("No preview available.") : ""
                 visible: thumb.status !== Image.Ready
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
             }
@@ -166,11 +163,10 @@ Item {
                 font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
             }
-            Text {
+            BodyText {
                 visible: pane.count > 1
                 text: qsTr("Total size: %1").arg(pane.model ? Ops.formatSize(pane.model.selectionSize) : "")
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
             }
 
             // One item (or the open folder).
@@ -204,20 +200,17 @@ Item {
                 font.weight: Font.DemiBold
                 wrapMode: Text.WrapAnywhere
             }
-            Text {
+            BodyText {
                 visible: !!pane.info && pane.count <= 1
                 width: parent.width
                 text: pane.info ? pane.info.type : ""
                 color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
                 wrapMode: Text.WordWrap
             }
             Rectangle { visible: !!pane.info && pane.count <= 1; width: parent.width; height: 1; color: Theme.divider }
-            Text {
+            BodyText {
                 visible: !!pane.info && pane.count <= 1
                 text: qsTr("Properties")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
             }
             Repeater {
@@ -238,16 +231,12 @@ Item {
                     required property var modelData
                     width: details.width
                     spacing: 2
-                    Text {
+                    CaptionText {
                         text: modelData[0]
-                        color: Theme.textSecondary
-                        font.pixelSize: Theme.fontCaption
                     }
-                    Text {
+                    BodyText {
                         width: parent.width
                         text: modelData[1]
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         wrapMode: Text.WrapAnywhere
                     }
                 }

@@ -6,17 +6,13 @@ import Vela.Controls
 
 Page {
     CardGroup {
-        LinkCard {
-            icon: "view-list-details"
-            title: qsTr("Installed apps")
+        PageLink {
+            destination: "installed-apps"
             description: qsTr("Uninstall and search apps")
-            onClicked: root.navigate("installed-apps")
         }
-        LinkCard {
-            icon: "preferences-desktop-default-applications"
-            title: qsTr("Default apps")
+        PageLink {
+            destination: "default-apps"
             description: qsTr("The apps that open web pages, mail, music, photos and other files")
-            onClicked: root.navigate("default-apps")
         }
     }
 }

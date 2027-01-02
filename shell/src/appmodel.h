@@ -84,7 +84,7 @@ public:
 
     explicit AppModel(QObject* parent = nullptr);
 
-    int rowCount(const QModelIndex& parent = QModelIndex()) const override;
+    int rowCount(const QModelIndex& parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
@@ -135,7 +135,7 @@ public:
     Q_INVOKABLE QUrl desktopUrl(const QString& id) const;
     static bool isLauncherUrl(const QUrl& url);
     // A launcher dropped on the taskbar and kept as a copy (vela-taskbar-*).
-    static bool isImportedLauncher(const QString& id);
+    static bool isImportedLauncher(const QString& id) { return id.startsWith(QLatin1String("vela-taskbar-")); }
     QString importTaskbarLauncher(const QUrl& url);
     Q_INVOKABLE QString desktopFile(const QString& id) const;
     Q_INVOKABLE QString name(const QString& id) const;

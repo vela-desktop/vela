@@ -52,7 +52,7 @@ Item {
             Accessible.role: Accessible.Pane
             Accessible.name: card.modelData.title
 
-            Text {
+            BodyText {
                 x: 16
                 y: 12
                 width: parent.width - 64 - (results.visible ? results.width + 4 : 0)
@@ -62,7 +62,6 @@ Item {
                     : card.modelData.finished ? card.modelData.doneTitle
                     : card.modelData.title
                 color: card.modelData.error !== "" ? Theme.critical : Theme.text
-                font.pixelSize: Theme.fontBody
                 maximumLineCount: 2
                 wrapMode: Text.Wrap
                 elide: Text.ElideRight
@@ -88,7 +87,7 @@ Item {
                 onClicked: card.modelData.finished
                     ? Ops.dismissJob(card.modelData.id) : Ops.cancelJob(card.modelData.id)
             }
-            Text {
+            CaptionText {
                 x: 16
                 y: 53
                 width: parent.width - 32
@@ -98,8 +97,6 @@ Item {
                     : card.indeterminate ? (card.modelData.current || qsTr("Preparing transfer…"))
                     : qsTr("%1% complete").arg(Math.round(card.fraction * 100))
                         + (card.modelData.current !== "" ? " · " + card.modelData.current : "")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideMiddle
             }
             Rectangle {

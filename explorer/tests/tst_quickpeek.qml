@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import Vela.Files.Backend
 import "../qml"
+import "../../common/tests/items.js" as Items
 
 // The quick preview's zoom: the wheel and a pinch zoom around the pointer
 // between 1x and 8x, a drag pans without leaving the picture, a double click
@@ -73,12 +74,7 @@ Item {
 
         // The folder view's Flickable, behind the preview.
         function listOf(item) {
-            if (item.contentY !== undefined && item.contentHeight !== undefined) return item
-            for (const child of item.children) {
-                const found = listOf(child)
-                if (found) return found
-            }
-            return null
+            return Items.find(item, child => child.contentY !== undefined && child.contentHeight !== undefined)
         }
 
         function test_wheel_and_clicks_stay_in_the_preview() {

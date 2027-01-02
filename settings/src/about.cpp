@@ -166,11 +166,6 @@ void About::fetchHost()
     });
 }
 
-void About::loadDetails()
-{
-    ensureDetails(true);
-}
-
 void About::ensureDetails(bool notify)
 {
     if (m_detailsLoaded) {

@@ -5,6 +5,7 @@ import QtQuick
 import QtTest
 import Vela.Controls
 import "../qml"
+import "../../common/tests/items.js" as Items
 
 // A surface's styles on its page: StyleChooser.qml, closed under a card that
 // says the style in use (Taskbar), and the gallery in it (StyleGallery.qml),
@@ -92,18 +93,8 @@ Item {
             return findChild(chooser, "styleHeader")
         }
         function tiles() {
-            const found = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    const child = item.children[i]
-                    if (child.Accessible.role === Accessible.RadioButton && child.pictureHeight !== undefined) {
-                        found.push(child)
-                    }
-                    walk(child)
-                }
-            }
-            walk(chooser)
-            return found
+            return Items.descendants(chooser, child => child.Accessible.role === Accessible.RadioButton
+                && child.pictureHeight !== undefined)
         }
         function tile(text) {
             return tiles().find(t => t.text === text)
@@ -258,16 +249,7 @@ Item {
             const gallery = page.chooser
             tryVerify(() => findChild(gallery, "missingStyle") !== null)
             waitForItemPolished(gallery)
-            const all = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    if (item.children[i].Accessible.role === Accessible.RadioButton) {
-                        all.push(item.children[i])
-                    }
-                    walk(item.children[i])
-                }
-            }
-            walk(gallery)
+            const all = Items.descendants(gallery, child => child.Accessible.role === Accessible.RadioButton)
             compare(all.length, 3)
             all[0].forceActiveFocus(Qt.TabFocusReason)
             keyClick(Qt.Key_Down)
@@ -293,16 +275,7 @@ Item {
         function test_your_own_styles_are_named() {
             chooser.expanded = true
             tryVerify(() => tiles().length === 3)
-            const texts = []
-            const walk = item => {
-                for (let i = 0; i < item.children.length; ++i) {
-                    if (item.children[i].text !== undefined && typeof item.children[i].text === "string") {
-                        texts.push(item.children[i].text)
-                    }
-                    walk(item.children[i])
-                }
-            }
-            walk(chooser)
+            const texts = Items.descendants(chooser, child => typeof child.text === "string").map(child => child.text)
             verify(texts.indexOf("Your own styles: a file in ~/.config/vela/themes/taskbar/<name>.conf appears here") >= 0)
             // And their folder, opened.
             waitForRendering(chooser)

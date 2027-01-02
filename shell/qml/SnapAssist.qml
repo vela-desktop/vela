@@ -183,21 +183,12 @@ FullPanel {
                             border.width: cardMouse.containsMouse ? 2 : 1
                             border.color: cardMouse.containsMouse ? Theme.accent : Theme.stroke
                             Behavior on border.color { ColorFade {} }
-                            Row {
+                            PreviewHeading {
                                 x: 10
                                 y: 8
                                 width: parent.width - 20
-                                spacing: 8
-                                WindowIcon {
-                                    identifier: card.modelData.id
-                                }
-                                Text {
-                                    width: parent.width - 24
-                                    text: card.modelData.title
-                                    color: Theme.text
-                                    font.pixelSize: Theme.fontCaption
-                                    elide: Text.ElideRight
-                                }
+                                identifier: card.modelData.id
+                                title: card.modelData.title
                             }
                             WindowThumbnail {
                                 x: 8

@@ -188,16 +188,6 @@ bool ShellController::sendToCompositor(const QByteArray& command)
     return true;
 }
 
-void ShellController::logout()
-{
-    sendToCompositor("logout");
-}
-
-void ShellController::lock()
-{
-    sendToCompositor("lock");
-}
-
 namespace {
 
 // Not through QDBusInterface: creating one waits for logind.

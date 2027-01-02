@@ -413,7 +413,7 @@ static void request_icon(struct vela_view *view)
 
 static void handle_set_icon(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, x11_set_icon);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_X11_SET_ICON]);
     request_icon(view);
 }
 
@@ -1077,9 +1077,9 @@ static void handle_unmanaged_set_override_redirect(struct wl_listener *listener,
     handle_unmanaged_destroy(&menu->destroy, NULL);
     struct vela_view *view = view_create(server, x11);
     if (x11->surface) {
-        handle_associate(&view->associate, NULL);
+        handle_associate(&view->listeners[VELA_VIEW_ASSOCIATE], NULL);
         if (mapped) {
-            handle_map(&view->map, NULL);
+            handle_map(&view->listeners[VELA_VIEW_MAP], NULL);
         }
     }
 }
@@ -1148,7 +1148,7 @@ void vela_view_sync_x11(struct vela_view *view)
 
 static void handle_map_request(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, map_request);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_MAP_REQUEST]);
     cancel_recovery(view); // the client is showing it on its own
     if (view->x11_remap_workspace) {
         view->initial_output_name[0] = '\0';
@@ -1170,7 +1170,7 @@ static void handle_map_request(struct wl_listener *listener, void *data)
 
 static void handle_map(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, map);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_MAP]);
     xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
     if (view->x11_initial_state_pending && connection) {
         if (poll_initial_state(view, connection)) {
@@ -1226,7 +1226,7 @@ static void handle_map(struct wl_listener *listener, void *data)
 
 static void handle_unmap(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, unmap);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_UNMAP]);
     bool popup = view->fullscreen && wine_popup(view->x11_wine_style);
     bool just_left = recent_exit(view->x11_wine_exit_ns);
     bool gained_title = recent_exit(view->x11_wine_title_ns);
@@ -1248,7 +1248,7 @@ static void handle_unmap(struct wl_listener *listener, void *data)
 
 static void handle_commit(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, commit);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_COMMIT]);
     vela_view_committed(view);
 }
 
@@ -1256,24 +1256,24 @@ static void handle_commit(struct wl_listener *listener, void *data)
 // window (dissociate).
 static void handle_associate(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, associate);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_ASSOCIATE]);
     struct wlr_surface *surface = view->x11->surface;
     view->surface_node = vela_surface_node_create(view->tree, surface);
     vela_surface_set_density(surface, view_density(view));
-    vela_listen(&surface->events.map, &view->map, handle_map);
-    vela_listen(&surface->events.unmap, &view->unmap, handle_unmap);
-    vela_listen(&surface->events.commit, &view->commit, handle_commit);
+    vela_listen(&surface->events.map, &view->listeners[VELA_VIEW_MAP], handle_map);
+    vela_listen(&surface->events.unmap, &view->listeners[VELA_VIEW_UNMAP], handle_unmap);
+    vela_listen(&surface->events.commit, &view->listeners[VELA_VIEW_COMMIT], handle_commit);
     map_if_drawn(surface);
 }
 
 static void handle_dissociate(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, dissociate);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_DISSOCIATE]);
     cancel_icon(view);
     cancel_wine_style(view);
-    vela_unlisten(&view->map);
-    vela_unlisten(&view->unmap);
-    vela_unlisten(&view->commit);
+    vela_unlisten(&view->listeners[VELA_VIEW_MAP]);
+    vela_unlisten(&view->listeners[VELA_VIEW_UNMAP]);
+    vela_unlisten(&view->listeners[VELA_VIEW_COMMIT]);
     if (view->surface_node) {
         vela_node_destroy(&view->surface_node->node);
         view->surface_node = NULL;
@@ -1282,7 +1282,7 @@ static void handle_dissociate(struct wl_listener *listener, void *data)
 
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, destroy);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_DESTROY]);
     cancel_recovery(view);
     // Clear x11->data before freeing the view: wlroots emits destroy before
     // detaching children one by one, and each child's set_parent walks views.
@@ -1296,7 +1296,7 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 
 static void handle_request_configure(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_configure);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_CONFIGURE]);
     struct wlr_xwayland_surface_configure_event *event = data;
     if (!view->mapped) {
         // Before appearing the app chooses where and how large (remembered:
@@ -1367,26 +1367,26 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
 
 static void handle_request_move(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_move);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MOVE]);
     vela_interact_begin(view->server, view, VELA_CURSOR_MOVE, 0, false);
 }
 
 static void handle_request_resize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_resize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_RESIZE]);
     struct wlr_xwayland_resize_event *event = data;
     vela_interact_begin(view->server, view, VELA_CURSOR_RESIZE, event->edges, false);
 }
 
 static void handle_request_maximize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_maximize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MAXIMIZE]);
     vela_view_set_maximized(view, view->x11->maximized_horz || view->x11->maximized_vert, true);
 }
 
 static void handle_request_fullscreen(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_fullscreen);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_FULLSCREEN]);
     bool exiting = !view->x11->fullscreen && view->fullscreen && view->x11_wine_style_known
         && wine_popup(view->x11_wine_style) && wine_visible(view->x11_wine_style);
     vela_view_set_fullscreen(view, view->x11->fullscreen);
@@ -1402,7 +1402,7 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data)
 
 static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_minimize);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_MINIMIZE]);
     struct wlr_xwayland_minimize_event *event = data;
     if (event->minimize) {
         cancel_recovery(view);
@@ -1455,13 +1455,13 @@ static void update_urgency(struct vela_view *view)
 static void handle_set_hints(struct wl_listener *listener, void *data)
 {
     (void)data;
-    struct vela_view *view = wl_container_of(listener, view, set_hints);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_HINTS]);
     update_urgency(view);
 }
 
 static void handle_request_activate(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_activate);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_ACTIVATE]);
     if (view->x11_client_pid_pending && view->server->xwayland) {
         xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
         if (connection && !xcb_connection_has_error(connection)) {
@@ -1479,14 +1479,14 @@ static void handle_request_activate(struct wl_listener *listener, void *data)
 
 static void handle_set_title(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_title);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_TITLE]);
     vela_view_title_changed(view);
     vela_view_refresh_decoration(view);
 }
 
 static void handle_set_decorations(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_decorations);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_DECORATIONS]);
     bool no_title = (view->x11->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE) != 0;
     if (view->x11_no_title && !no_title) {
         // The Motif hint can straddle the EWMH exit or the unmap.
@@ -1507,19 +1507,19 @@ static void handle_set_decorations(struct wl_listener *listener, void *data)
 
 static void handle_set_class(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_app_id);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_APP_ID]);
     vela_view_app_id_changed(view);
 }
 
 static void handle_set_parent(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_parent);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_PARENT]);
     vela_view_parent_changed(view);
 }
 
 static void handle_request_below(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_below);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_BELOW]);
     // wlroots has already updated the flag. Wine asks after mapping, when the
     // backdrop may already have the keyboard and cover the game: give both back.
     vela_view_keep_below(view);
@@ -1535,14 +1535,14 @@ static void handle_request_below(struct wl_listener *listener, void *data)
 
 static void handle_request_skip_taskbar(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, request_skip_taskbar);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_REQUEST_SKIP_TASKBAR]);
     // wlroots has already updated the flag: show or hide the taskbar entry.
     vela_view_show_in_taskbar(view, !view->x11->skip_taskbar);
 }
 
 static void handle_set_override_redirect(struct wl_listener *listener, void *data)
 {
-    struct vela_view *view = wl_container_of(listener, view, set_override_redirect);
+    struct vela_view *view = wl_container_of(listener, view, listeners[VELA_VIEW_SET_OVERRIDE_REDIRECT]);
     struct vela_server *server = view->server;
     struct wlr_xwayland_surface *x11 = view->x11;
     // Do not demote an ordinary managed view on a redundant X11 notification.
@@ -1580,27 +1580,31 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     wl_list_init(&view->x11_icon_link);
     view->x11_density = 1.0;
     x11->data = view; // to get back to the parent window
-    vela_listen(&x11->events.associate, &view->associate, handle_associate);
-    vela_listen(&x11->events.dissociate, &view->dissociate, handle_dissociate);
-    vela_listen(&x11->events.destroy, &view->destroy, handle_destroy);
-    vela_listen(&x11->events.map_request, &view->map_request, handle_map_request);
-    vela_listen(&x11->events.request_configure, &view->request_configure, handle_request_configure);
-    vela_listen(&x11->events.request_move, &view->request_move, handle_request_move);
-    vela_listen(&x11->events.request_resize, &view->request_resize, handle_request_resize);
-    vela_listen(&x11->events.request_maximize, &view->request_maximize, handle_request_maximize);
-    vela_listen(&x11->events.request_fullscreen, &view->request_fullscreen, handle_request_fullscreen);
-    vela_listen(&x11->events.request_minimize, &view->request_minimize, handle_request_minimize);
-    vela_listen(&x11->events.set_hints, &view->set_hints, handle_set_hints);
-    vela_listen(&x11->events.request_activate, &view->request_activate, handle_request_activate);
-    vela_listen(&x11->events.set_title, &view->set_title, handle_set_title);
-    vela_listen(&x11->events.set_icon, &view->x11_set_icon, handle_set_icon);
-    vela_listen(&x11->events.set_decorations, &view->set_decorations, handle_set_decorations);
-    vela_listen(&x11->events.set_class, &view->set_app_id, handle_set_class);
+    vela_listen(&x11->events.associate, &view->listeners[VELA_VIEW_ASSOCIATE], handle_associate);
+    vela_listen(&x11->events.dissociate, &view->listeners[VELA_VIEW_DISSOCIATE], handle_dissociate);
+    vela_listen(&x11->events.destroy, &view->listeners[VELA_VIEW_DESTROY], handle_destroy);
+    vela_listen(&x11->events.map_request, &view->listeners[VELA_VIEW_MAP_REQUEST], handle_map_request);
+    vela_listen(
+        &x11->events.request_configure, &view->listeners[VELA_VIEW_REQUEST_CONFIGURE], handle_request_configure);
+    vela_listen(&x11->events.request_move, &view->listeners[VELA_VIEW_REQUEST_MOVE], handle_request_move);
+    vela_listen(&x11->events.request_resize, &view->listeners[VELA_VIEW_REQUEST_RESIZE], handle_request_resize);
+    vela_listen(&x11->events.request_maximize, &view->listeners[VELA_VIEW_REQUEST_MAXIMIZE], handle_request_maximize);
+    vela_listen(
+        &x11->events.request_fullscreen, &view->listeners[VELA_VIEW_REQUEST_FULLSCREEN], handle_request_fullscreen);
+    vela_listen(&x11->events.request_minimize, &view->listeners[VELA_VIEW_REQUEST_MINIMIZE], handle_request_minimize);
+    vela_listen(&x11->events.set_hints, &view->listeners[VELA_VIEW_SET_HINTS], handle_set_hints);
+    vela_listen(&x11->events.request_activate, &view->listeners[VELA_VIEW_REQUEST_ACTIVATE], handle_request_activate);
+    vela_listen(&x11->events.set_title, &view->listeners[VELA_VIEW_SET_TITLE], handle_set_title);
+    vela_listen(&x11->events.set_icon, &view->listeners[VELA_VIEW_X11_SET_ICON], handle_set_icon);
+    vela_listen(&x11->events.set_decorations, &view->listeners[VELA_VIEW_SET_DECORATIONS], handle_set_decorations);
+    vela_listen(&x11->events.set_class, &view->listeners[VELA_VIEW_SET_APP_ID], handle_set_class);
     vela_view_sync_metadata(view);
-    vela_listen(&x11->events.set_parent, &view->set_parent, handle_set_parent);
-    vela_listen(&x11->events.request_below, &view->request_below, handle_request_below);
-    vela_listen(&x11->events.request_skip_taskbar, &view->request_skip_taskbar, handle_request_skip_taskbar);
-    vela_listen(&x11->events.set_override_redirect, &view->set_override_redirect, handle_set_override_redirect);
+    vela_listen(&x11->events.set_parent, &view->listeners[VELA_VIEW_SET_PARENT], handle_set_parent);
+    vela_listen(&x11->events.request_below, &view->listeners[VELA_VIEW_REQUEST_BELOW], handle_request_below);
+    vela_listen(&x11->events.request_skip_taskbar, &view->listeners[VELA_VIEW_REQUEST_SKIP_TASKBAR],
+        handle_request_skip_taskbar);
+    vela_listen(&x11->events.set_override_redirect, &view->listeners[VELA_VIEW_SET_OVERRIDE_REDIRECT],
+        handle_set_override_redirect);
     return view;
 }
 
@@ -1797,10 +1801,7 @@ void vela_xwayland_finish(struct vela_server *server)
     if (server->wine_recovery) {
         cancel_recovery(server->wine_recovery->view);
     }
-    if (server->xwayland_property_timer) {
-        wl_event_source_remove(server->xwayland_property_timer);
-        server->xwayland_property_timer = NULL;
-    }
+    vela_remove_source(&server->xwayland_property_timer);
     if (server->xwayland_hidden_timer) {
         server->scene->unpaced = NULL;
         wl_event_source_remove(server->xwayland_hidden_timer);

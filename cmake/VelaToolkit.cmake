@@ -5,6 +5,7 @@
 include_guard(DIRECTORY)
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools WaylandClient)
 include("${CMAKE_CURRENT_LIST_DIR}/VelaTranslations.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/VelaWayland.cmake")
 
 # A model and its meta-object have the same dependencies in the app
 # and in its tests. Keep test-only definitions on the executables.

@@ -16,6 +16,9 @@ struct vela_buffer {
     size_t capacity;
 };
 
+// Width of the first UTF-8 character, or 0 if malformed or truncated.
+size_t vela_utf8_char_length(const unsigned char *s, size_t remaining);
+
 void vela_buffer_finish(struct vela_buffer *buffer);
 void vela_buffer_append(struct vela_buffer *buffer, const char *text);
 void vela_buffer_appendf(struct vela_buffer *buffer, const char *format, ...) __attribute__((format(printf, 2, 3)));

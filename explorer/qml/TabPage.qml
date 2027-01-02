@@ -324,25 +324,6 @@ PageLayout {
         menus.open(entries, x, y, { keyboard: !!keyboard })
     }
 
-    // The entries apps add for these files (KDE service menus), in their
-    // submenus: a group of their own in the menu, before Properties.
-    function serviceEntries(paths) {
-        const out = []
-        const submenus = Object.create(null) // a submenu may be called "constructor"
-        for (const a of ServiceMenus.actionsFor(paths)) {
-            const entry = { key: a.key, text: a.text, icon: a.icon, action: () => ServiceMenus.run(a.id, paths) }
-            if (a.submenu) {
-                if (!submenus[a.submenu]) {
-                    submenus[a.submenu] = { text: a.submenu, children: [] }
-                    out.push(submenus[a.submenu])
-                }
-                submenus[a.submenu].children.push(entry)
-            } else {
-                out.push(entry)
-            }
-        }
-        return out
-    }
     function newEntries() {
         const entries = [
             { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: atDestination((dir, request, id) => Ops.createFolder(dir, request, id)) },
@@ -462,7 +443,7 @@ PageLayout {
             ] },
             { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Ops.copyAsPath(paths) },
             { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: atDestination((dir, request) => Ops.createLinks(paths, request, removal)) })
-        const services = serviceEntries(paths)
+        const services = ServiceMenu.entries(ServiceMenus, paths)
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },
@@ -509,7 +490,7 @@ PageLayout {
             { key: "folder.new", get text() { return qsTr("&New") }, icon: "list-add", children: newEntries() },
             { separator: true },
             { key: "folder.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(directory) })
-        const services = serviceEntries([page.location])
+        const services = ServiceMenu.entries(ServiceMenus, [directory])
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },

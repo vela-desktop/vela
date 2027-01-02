@@ -14,10 +14,9 @@ Item {
     signal viewRequested(string mode)
     height: 28
 
-    Text {
+    CaptionText {
         anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
         color: Theme.text
-        font.pixelSize: Theme.fontCaption
         text: {
             if (!bar.model) return bar.message
             let s = qsTr("%n item(s)", "", bar.model.count)

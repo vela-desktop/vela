@@ -72,6 +72,13 @@ Item {
                 spy.clear()
             }
         }
+        function test_only_the_app_row_can_pin() {
+            const pin = "application/x-vela-start-pin"
+            compare(app.Drag.mimeData[pin], app.appId)
+            verify(result.Drag.mimeData[pin] === undefined)
+            for (const row of [app, result])
+                compare(row.Drag.mimeData["text/uri-list"], row.launcherUrl.toString())
+        }
         function test_tap_and_hold_data() {
             return [{tag: "app", item: app}, {tag: "result", item: result}, {tag: "pin", item: tile}]
         }

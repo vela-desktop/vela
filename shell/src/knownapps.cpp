@@ -5,31 +5,17 @@
 
 #include "appusage.h"
 
-#include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 
-#include <algorithm>
-
-namespace {
-
-constexpr qint64 maxFileSize = 1024 * 1024;
-
-bool validId(const QString& id)
-{
-    return !id.isEmpty() && id.size() <= 255
-        && std::none_of(id.cbegin(), id.cend(), [](QChar c) { return c.unicode() < 0x20 || c == u'/'; });
-}
-
-} // namespace
+#include <utility>
 
 KnownApps::KnownApps(const QString& path, QObject* parent)
     : QObject(parent)
     , m_path(path.isEmpty() ? defaultPath() : path)
 {
     m_writeTimer.setSingleShot(true);
-    m_writeTimer.setInterval(10000);
+    m_writeTimer.setInterval(vela::start::writeDelayMs);
     connect(&m_writeTimer, &QTimer::timeout, this, &KnownApps::flush);
     load();
 }
@@ -47,16 +33,8 @@ QString KnownApps::defaultPath()
 void KnownApps::load()
 {
     QFile file(m_path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return; // the first time
-    }
+    if (!vela::start::openAppState(file)) return;
     m_firstRun = false;
-    if (file.size() > maxFileSize) {
-        qWarning("vela-shell: %s is larger than %lld bytes, ignored", qPrintable(m_path),
-            static_cast<long long>(maxFileSize));
-        m_firstRun = true; // as if it weren't there: nothing marked new
-        return;
-    }
     const QList<QByteArray> lines = file.readAll().split('\n');
     for (const QByteArray& line : lines) {
         if (line.isEmpty() || line.startsWith('#')) {
@@ -72,7 +50,7 @@ void KnownApps::load()
                 seen = -1;
             }
         }
-        if (fields.size() > 2 || !validId(id)) {
+        if (fields.size() > 2 || !vela::start::validAppId(id)) {
             continue;
         }
         m_known.insert(id, seen);
@@ -89,7 +67,7 @@ void KnownApps::update(const QSet<QString>& installed)
     }
     bool changed = false;
     for (const QString& id : installed) {
-        if (!m_known.contains(id) && m_known.size() < maxApps && validId(id)) {
+        if (!m_known.contains(id) && m_known.size() < maxApps && vela::start::validAppId(id)) {
             m_known.insert(id, m_firstRun ? -1 : 0);
             changed = true;
         }
@@ -158,11 +136,5 @@ void KnownApps::flush()
         }
         text += '\n';
     }
-    QDir().mkpath(QFileInfo(m_path).absolutePath());
-    QSaveFile file(m_path);
-    // Still to do if it fails: the exit's flush tries again.
-    m_dirty = !file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit();
-    if (m_dirty) {
-        qWarning("vela-shell: can't write %s: %s", qPrintable(m_path), qPrintable(file.errorString()));
-    }
+    m_dirty = !vela::start::saveAppState(m_path, text);
 }

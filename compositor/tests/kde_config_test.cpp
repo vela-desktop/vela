@@ -53,10 +53,9 @@ protected:
 
 std::vector<std::string> filesOf(const char *config_home, const char *home, const char *dirs)
 {
-    char **files = nullptr;
-    const int count = vela_kde_config_files(&files, "kdeglobals", config_home, home, dirs);
-    std::vector<std::string> out(files, files + count);
-    vela_kde_files_free(files, count);
+    auto files = vela_kde_config_files("kdeglobals", config_home, home, dirs);
+    std::vector<std::string> out(files.items, files.items + files.count);
+    vela_strings_free(&files);
     return out;
 }
 

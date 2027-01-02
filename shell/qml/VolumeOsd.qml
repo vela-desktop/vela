@@ -22,7 +22,7 @@ Window {
     // The pill with room for its shadow around it, cut where the window
     // meets the taskbar (docs/visual-coherence.md §6.9): the pill rests 12
     // units above it.
-    readonly property real room: shadow.reach
+    readonly property real room: motion.room
     // Below a top taskbar; above a bottom one, or at the bottom beside a
     // vertical one (main.cpp anchors it, docs/taskbar.md §11.3).
     readonly property bool fromTop: Styles.taskbar.position === "top"
@@ -164,9 +164,9 @@ Window {
     }
 
     // It rises 12 units, and leaves the same way.
-    PanelMotion {
+    OverlayMotion {
         id: motion
-        x: root.room
+        surface: pill
         y: root.fromTop ? 12 : root.room
         width: 232
         height: 52
@@ -178,20 +178,10 @@ Window {
         }
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea]) // the travel while it moves, the pill at rest
 
-        Shadow {
-            id: shadow
-            target: pill
-            radius: pill.radius
-        }
-
-        Rectangle {
+        OverlaySurface {
             id: pill
             objectName: "volumePill"
-            anchors.fill: parent
-            radius: root.expressive ? height / 2 : Theme.radiusOverlay
-            color: Theme.panel(root, Theme.surface)
-            border.width: root.expressive ? 0 : 1
-            border.color: Theme.stroke
+            osd: true
 
             HoverHandler { id: hover }
             MouseArea {
@@ -242,12 +232,10 @@ Window {
             }
 
             // The microphone: on or off, no slider.
-            Text {
+            BodyText {
                 visible: root.microphone || root.unavailable
                 anchors { left: speaker.right; leftMargin: 10; right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
                 text: root.unavailable ? qsTr("Brightness unavailable") : Audio.inputMuted ? qsTr("Microphone off") : qsTr("Microphone on")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
 
@@ -312,7 +300,7 @@ Window {
                 }
             }
 
-            Text {
+            BodyText {
                 id: number
                 visible: !root.microphone && !root.unavailable
                 anchors { right: parent.right; rightMargin: 16; verticalCenter: parent.verticalCenter }
@@ -320,7 +308,6 @@ Window {
                 horizontalAlignment: Text.AlignRight
                 text: Math.round(root.volume * 100)
                 color: root.muted ? Theme.textSecondary : Theme.text
-                font.pixelSize: Theme.fontBody
                 font.features: { "tnum": 1 }
             }
         }

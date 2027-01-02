@@ -8,15 +8,13 @@ import Vela.Controls
 // through the portal: a whole output or a window, with previews. The answer
 // goes back to xdg-desktop-portal-wlr (see "vela-shell --choose-source" and
 // session/xdpw-vela.conf.in).
-Window {
+ShellDialog {
     id: root
-    visible: false
-    // The dialog with room for its shadow around it (docs/visual-coherence.md
-    // §6.9).
-    readonly property real room: shadow.reach
-    width: room + 760 + room
-    height: room + 540 + room
-    color: "transparent"
+    dialogPanel: panel
+    dialogWidth: 760
+    dialogHeight: 540
+    // Clicking outside leaves the app waiting for an answer.
+    onDismissed: if (!showTimer.running) photos.close()
 
     property int tab: 0 // 0 outputs, 1 windows
     property string selected: "" // the answer for the portal
@@ -66,7 +64,7 @@ Window {
         function onChooseSourceCancelled() {
             showTimer.stop()
             photos.close()
-            motion.close()
+            root.dismiss()
         }
     }
 
@@ -77,9 +75,7 @@ Window {
             // A queued output must never capture the chooser itself.
             if (photos.session) photos.session.finishScreens()
             Shell.placeOnScreen(root, Shell.primaryScreen)
-            root.visible = true
-            motion.open()
-            panel.forceActiveFocus()
+            root.present()
         }
     }
 
@@ -94,213 +90,141 @@ Window {
     }
 
     function answer(text) {
-        motion.close()
+        root.dismiss()
         Shell.chooseSource(text)
     }
 
-    // A click in the shadow's room is a click outside: the dialog stays,
-    // the app waits for an answer.
-    ShadowRoom {
-        panels: [panel]
-    }
+    OverlaySurface {
+        id: panel
+        focus: true
+        Keys.onEscapePressed: root.answer("")
+        Keys.onReturnPressed: if (root.selected !== "") root.answer(root.selected)
+        Keys.onEnterPressed: if (root.selected !== "") root.answer(root.selected)
+        Keys.onTabPressed: root.tab = 1 - root.tab
 
-    // It grows in from 1.05, like Windows 11's dialogs, and fades out.
-    PanelMotion {
-        id: motion
-        x: root.room
-        y: root.room
-        width: 760
-        height: 540
-        scaleFrom: 1.05
-        duration: Theme.normal
-        onClosed: {
-            root.visible = false
-            if (!showTimer.running) photos.close()
+        Text {
+            x: 24
+            y: 20
+            text: qsTr("Choose what to share")
+            color: Theme.text
+            font.pixelSize: Theme.fontBody + 4
+            font.weight: Font.DemiBold
+        }
+        BodyText {
+            x: 24
+            y: 50
+            text: qsTr("An app wants to see your screen. It will only see what you choose here.")
+            color: Theme.textSecondary
         }
 
-        Shadow {
-            id: shadow
-            target: panel
-            depth: Theme.shadow.dialog
-        }
-
-        Rectangle {
-            id: panel
-            anchors.fill: parent
-            radius: Theme.radiusOverlay
-            color: Theme.dialog
-            border.width: 1
-            border.color: Theme.stroke
-            focus: true
-            Keys.onEscapePressed: root.answer("")
-            Keys.onReturnPressed: if (root.selected !== "") root.answer(root.selected)
-            Keys.onEnterPressed: if (root.selected !== "") root.answer(root.selected)
-            Keys.onTabPressed: root.tab = 1 - root.tab
-
-            Text {
-                x: 24
-                y: 20
-                text: qsTr("Choose what to share")
-                color: Theme.text
-                font.pixelSize: Theme.fontBody + 4
-                font.weight: Font.DemiBold
-            }
-            Text {
-                x: 24
-                y: 50
-                text: qsTr("An app wants to see your screen. It will only see what you choose here.")
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontBody
-            }
-
-            // The two tabs, underlined like in Windows 11.
-            Row {
-                x: 24
-                y: 84
-                spacing: 4
-                Repeater {
-                    model: [qsTr("Full screen"), qsTr("Window")]
-                    delegate: Item {
-                        required property string modelData
-                        required property int index
-                        width: label.implicitWidth + 24
-                        height: 36
-                        Fill {
-                            anchors.fill: parent
-                            color: tabMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        }
-                        Text {
-                            id: label
-                            anchors.centerIn: parent
-                            text: parent.modelData
-                            color: root.tab === parent.index ? Theme.text : Theme.textSecondary
-                            font.pixelSize: Theme.fontBody
-                            font.weight: root.tab === parent.index ? Font.DemiBold : Font.Normal
-                        }
-                        Rectangle {
-                            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-                            width: 20
-                            height: 3
-                            radius: 1.5
-                            color: Theme.accent
-                            visible: root.tab === parent.index
-                        }
-                        MouseArea {
-                            id: tabMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            onClicked: root.tab = parent.index
-                        }
-                    }
-                }
-            }
-
-            GridView {
-                id: grid
-                x: 16
-                y: 132
-                width: parent.width - 32
-                height: parent.height - y - 76
-                clip: true
-                model: root.current
-                cellWidth: Math.floor(width / 3)
-                cellHeight: 186
-                boundsBehavior: Flickable.StopAtBounds
-                WheelScroll {}
-
-                delegate: Item {
-                    id: card
-                    required property string identifier
-                    required property string answer
-                    required property string title
-                    readonly property bool chosen: root.selected === answer
-                    width: grid.cellWidth
-                    height: grid.cellHeight
-
+        // The two tabs, underlined like in Windows 11.
+        Row {
+            x: 24
+            y: 84
+            spacing: 4
+            Repeater {
+                model: [qsTr("Full screen"), qsTr("Window")]
+                delegate: DialogTab {
+                    current: root.tab
+                    onClicked: root.tab = index
+                    height: 36
+                    hoverEnabled: true
                     Fill {
-                        anchors { fill: parent; margins: 6 }
-                        radius: Theme.nested(Theme.radiusOverlay, 22, Theme.radiusOverlay) // 22 inside the panel
-                        color: card.chosen ? Qt.rgba(0.36, 0.55, 1.0, 0.18) : cardMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        border.width: card.chosen ? 2 : 0
-                        border.color: Theme.accent
-                    }
-
-                    Rectangle {
-                        id: frame
-                        x: 16
-                        y: 14
-                        width: parent.width - 32
-                        height: 124
-                        radius: 4
-                        color: "#101014"
-                        clip: true
-                        WindowThumbnail {
-                            id: thumbnail
-                            anchors.fill: parent
-                            previews: photos
-                            identifier: card.identifier
-                            mipmap: true
-                        }
-                        WindowIcon {
-                            anchors.centerIn: parent
-                            visible: thumbnail.status !== Image.Ready
-                            identifier: card.identifier
-                            forWindow: root.tab === 1
-                            nonWindowName: "video-display"
-                            size: 48
-                        }
-                    }
-                    Row {
-                        x: 16
-                        anchors { top: frame.bottom; topMargin: 10 }
-                        width: parent.width - 32
-                        spacing: 8
-                        WindowIcon {
-                            identifier: card.identifier
-                            forWindow: root.tab === 1
-                            nonWindowName: "video-display"
-                        }
-                        Text {
-                            width: parent.width - 24
-                            text: card.title
-                            color: Theme.text
-                            font.pixelSize: Theme.fontCaption
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    MouseArea {
-                        id: cardMouse
+                        z: -1
                         anchors.fill: parent
-                        hoverEnabled: true
-                        onClicked: root.selected = card.answer
-                        onDoubleClicked: root.answer(card.answer)
+                        color: parent.containsMouse ? Theme.subtleHover : Theme.subtleRest
                     }
                 }
+            }
+        }
 
-                Text {
-                    anchors.centerIn: parent
-                    visible: grid.count === 0
-                    text: root.tab === 0 ? qsTr("No screens") : qsTr("No open windows")
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontBody
+        GridView {
+            id: grid
+            x: 16
+            y: 132
+            width: parent.width - 32
+            height: parent.height - y - 76
+            clip: true
+            model: root.current
+            cellWidth: Math.floor(width / 3)
+            cellHeight: 186
+            boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
+
+            delegate: Item {
+                id: card
+                required property string identifier
+                required property string answer
+                required property string title
+                readonly property bool chosen: root.selected === answer
+                width: grid.cellWidth
+                height: grid.cellHeight
+
+                Fill {
+                    anchors { fill: parent; margins: 6 }
+                    radius: Theme.nested(Theme.radiusOverlay, 22, Theme.radiusOverlay) // 22 inside the panel
+                    color: card.chosen ? Qt.rgba(0.36, 0.55, 1.0, 0.18) : cardMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
+                    border.width: card.chosen ? 2 : 0
+                    border.color: Theme.accent
+                }
+
+                Rectangle {
+                    id: frame
+                    x: 16
+                    y: 14
+                    width: parent.width - 32
+                    height: 124
+                    radius: 4
+                    color: "#101014"
+                    clip: true
+                    PreviewImage {
+                        identifier: card.identifier
+                        previews: photos
+                        forWindow: root.tab === 1
+                        nonWindowName: "video-display"
+                        mipmap: true
+                    }
+                }
+                PreviewHeading {
+                    x: 16
+                    anchors { top: frame.bottom; topMargin: 10 }
+                    width: parent.width - 32
+                    identifier: card.identifier
+                    forWindow: root.tab === 1
+                    nonWindowName: "video-display"
+                    title: card.title
+                }
+
+                MouseArea {
+                    id: cardMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    onClicked: root.selected = card.answer
+                    onDoubleClicked: root.answer(card.answer)
                 }
             }
 
-            Row {
-                anchors { right: parent.right; bottom: parent.bottom; margins: 20 }
-                spacing: 8
+            BodyText {
+                anchors.centerIn: parent
+                visible: grid.count === 0
+                text: root.tab === 0 ? qsTr("No screens") : qsTr("No open windows")
+                color: Theme.textSecondary
+            }
+        }
 
-                Button {
-                    text: qsTr("Share")
-                    accent: true
-                    usable: root.selected !== ""
-                    onClicked: root.answer(root.selected)
-                }
-                Button {
-                    text: qsTr("Cancel")
-                    onClicked: root.answer("")
-                }
+        Row {
+            anchors { right: parent.right; bottom: parent.bottom; margins: 20 }
+            spacing: 8
+
+            Button {
+                text: qsTr("Share")
+                accent: true
+                usable: root.selected !== ""
+                onClicked: root.answer(root.selected)
+            }
+            Button {
+                text: qsTr("Cancel")
+                onClicked: root.answer("")
             }
         }
     }

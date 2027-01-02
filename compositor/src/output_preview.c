@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "output_preview.h"
+#include "listen.h"
 #include "alloc/alloc.h"
 #include "output_manager.h"
 #include "output.h"
@@ -52,10 +53,7 @@ static void finish(struct vela_output_preview *preview, uint32_t result)
         return;
     }
     preview->finished = true;
-    if (preview->timer) {
-        wl_event_source_remove(preview->timer);
-        preview->timer = NULL;
-    }
+    vela_remove_source(&preview->timer);
     if (preview->before) {
         if (result == VELA_OUTPUT_PREVIEW_V1_RESULT_CONFIRMED) {
             if (!vela_output_manager_save(preview->owner->server, preview->preferences)) {

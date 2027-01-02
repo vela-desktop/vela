@@ -72,6 +72,37 @@ struct vela_custom_shortcut {
     char text[128];
 };
 
+enum vela_input_listener {
+    VELA_INPUT_NEW_INPUT,
+    VELA_INPUT_NEW_VIRTUAL_POINTER,
+    VELA_INPUT_NEW_VIRTUAL_KEYBOARD,
+    VELA_INPUT_NEW_CONSTRAINT,
+    VELA_INPUT_NEW_INHIBITOR,
+    VELA_INPUT_REQUEST_SET_SHAPE,
+    VELA_INPUT_REQUEST_SET_CURSOR,
+    VELA_INPUT_REQUEST_SET_SELECTION,
+    VELA_INPUT_REQUEST_SET_PRIMARY_SELECTION,
+    VELA_INPUT_REQUEST_START_DRAG,
+    VELA_INPUT_START_DRAG,
+    VELA_INPUT_POINTER_GRAB_BEGIN,
+    VELA_INPUT_KEYBOARD_GRAB_BEGIN,
+    VELA_INPUT_TOUCH_GRAB_BEGIN,
+    VELA_INPUT_MOTION,
+    VELA_INPUT_MOTION_ABSOLUTE,
+    VELA_INPUT_BUTTON,
+    VELA_INPUT_AXIS,
+    VELA_INPUT_FRAME,
+    VELA_INPUT_SWIPE_BEGIN,
+    VELA_INPUT_SWIPE_UPDATE,
+    VELA_INPUT_SWIPE_END,
+    VELA_INPUT_PINCH_BEGIN,
+    VELA_INPUT_PINCH_UPDATE,
+    VELA_INPUT_PINCH_END,
+    VELA_INPUT_HOLD_BEGIN,
+    VELA_INPUT_HOLD_END,
+    VELA_INPUT_LISTENER_COUNT,
+};
+
 struct vela_input {
     struct vela_server *server;
     struct wl_list pointers; // vela_pointer.link
@@ -157,33 +188,7 @@ struct vela_input {
     struct wl_listener pointer_focus;
     struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
-    struct wl_listener new_input;
-    struct wl_listener new_virtual_pointer;
-    struct wl_listener new_virtual_keyboard;
-    struct wl_listener new_constraint;
-    struct wl_listener new_inhibitor;
-    struct wl_listener request_set_shape;
-    struct wl_listener request_set_cursor;
-    struct wl_listener request_set_selection;
-    struct wl_listener request_set_primary_selection;
-    struct wl_listener request_start_drag;
-    struct wl_listener start_drag;
-    struct wl_listener pointer_grab_begin;
-    struct wl_listener keyboard_grab_begin;
-    struct wl_listener touch_grab_begin;
-    struct wl_listener motion;
-    struct wl_listener motion_absolute;
-    struct wl_listener button;
-    struct wl_listener axis;
-    struct wl_listener frame;
-    struct wl_listener swipe_begin;
-    struct wl_listener swipe_update;
-    struct wl_listener swipe_end;
-    struct wl_listener pinch_begin;
-    struct wl_listener pinch_update;
-    struct wl_listener pinch_end;
-    struct wl_listener hold_begin;
-    struct wl_listener hold_end;
+    struct wl_listener listeners[VELA_INPUT_LISTENER_COUNT];
 };
 
 // Creates the seat, cursor and input protocols. VELA_DEBUG_INPUT=1 enables

@@ -61,7 +61,7 @@ public:
     bool full() const;
     bool recording() const { return m_inhibitor != nullptr; }
 
-    Q_INVOKABLE void reload();
+    Q_INVOKABLE void reload() { loadFromDisk(true); }
     void refreshItems();
 
     // While recording, Win and Vela's combinations reach `window` instead of

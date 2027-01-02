@@ -9,6 +9,7 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "../../common/executablefile.h"
+#include "../../common/filemenu.h"
 #include "systemactions.h"
 #include "../../common/shellquote.h"
 
@@ -183,11 +184,6 @@ bool DesktopModel::startTrackedTransfer(const QStringList& sources, const QStrin
         });
     }
     return true;
-}
-
-void DesktopModel::acknowledgeTransferStart(qint64 pid)
-{
-    m_pendingTransferStarts.remove(pid);
 }
 
 DesktopModel::DesktopModel(AppModel* apps, QObject* parent)
@@ -373,11 +369,6 @@ void DesktopModel::sortBy(int mode)
     settings.setValue(QStringLiteral("desktop/sortMode"), m_sortMode);
     settings.remove(QStringLiteral("desktop-positions")); // sorted: all in a row
     emit viewChanged();
-    reload();
-}
-
-void DesktopModel::refresh()
-{
     reload();
 }
 
@@ -860,11 +851,6 @@ void DesktopModel::pushUndo(UndoStep step)
     emit undoChanged();
 }
 
-QString DesktopModel::undoText() const
-{
-    return m_undo.isEmpty() ? QString() : m_undo.last().label;
-}
-
 // Called by the shell command socket after vela-files commits a desktop
 // transfer. Paths come from the actual completed operation, so conflict
 // renames, skips and partial failures are reflected accurately.
@@ -1016,71 +1002,34 @@ QString DesktopModel::itemCreated(const QString& name, bool folder, const vela::
 
 QVariantList DesktopModel::templates() const
 {
-    QVariantList out;
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::TemplatesLocation);
-    if (dir.isEmpty() || QDir(dir) == QDir::home()) {
-        return out;
-    }
-    static const QMimeDatabase mimes;
-    for (const QFileInfo& info : QDir(dir).entryInfoList(QDir::Files, QDir::Name)) {
-        const auto key = vela::files::removal::entryKey(info.absoluteFilePath());
-        if (key.isEmpty()) {
-            continue;
-        }
-        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() }, { QStringLiteral("key"), key },
-            { QStringLiteral("icon"), mimes.mimeTypeForFile(info).iconName() },
-            { QStringLiteral("path"), info.absoluteFilePath() } });
-    }
-    return out;
+    return vela::files::templates();
 }
 
 // --------------------------------------------------------- clipboard --
 
 namespace {
 
-void putFiles(const QStringList& paths, bool cut)
+QStringList withoutTrash(QStringList paths)
 {
-    QList<QUrl> urls;
-    QByteArray gnome = cut ? "cut" : "copy";
-    for (const QString& path : paths) {
-        if (path == trashPath) {
-            continue;
-        }
-        const QUrl url = QUrl::fromLocalFile(path);
-        urls.append(url);
-        gnome += '\n' + url.toEncoded();
-    }
-    if (urls.isEmpty()) {
-        return;
-    }
-    auto* mime = new QMimeData;
-    mime->setUrls(urls);
-    // Like Dolphin and Nautilus: they say whether it's "cut" or "copy".
-    mime->setData(QStringLiteral("application/x-kde-cutselection"), cut ? "1" : "0");
-    mime->setData(QStringLiteral("x-special/gnome-copied-files"), gnome);
-    QGuiApplication::clipboard()->setMimeData(mime);
+    paths.removeAll(trashPath);
+    return paths;
 }
 
 } // namespace
 
 void DesktopModel::copy(const QStringList& paths)
 {
-    putFiles(paths, false);
+    vela::files::putFiles(withoutTrash(paths), false);
 }
 
 void DesktopModel::cut(const QStringList& paths)
 {
-    putFiles(paths, true);
+    vela::files::putFiles(withoutTrash(paths), true);
 }
 
 bool DesktopModel::canPaste() const
 {
-    const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
-    if (!mime || !mime->hasUrls()) {
-        return false;
-    }
-    const QList<QUrl> urls = mime->urls();
-    return std::any_of(urls.cbegin(), urls.cend(), [](const QUrl& url) { return url.isLocalFile(); });
+    return vela::files::canPaste();
 }
 
 void DesktopModel::paste(const QString& directoryId)
@@ -1094,8 +1043,7 @@ void DesktopModel::paste(const QString& directoryId)
     if (!mime || !mime->hasUrls()) {
         return;
     }
-    const bool cut = mime->data(QStringLiteral("application/x-kde-cutselection")) == "1"
-        || mime->data(QStringLiteral("x-special/gnome-copied-files")).startsWith("cut");
+    const bool cut = vela::files::clipboardIsCut(mime);
     QStringList sources;
     for (const QUrl& url : mime->urls()) {
         if (!url.isLocalFile() || !QFileInfo::exists(url.toLocalFile())) {
@@ -1114,9 +1062,7 @@ void DesktopModel::paste(const QString& directoryId)
 
 void DesktopModel::copyAsPath(const QStringList& paths)
 {
-    QStringList files = paths;
-    files.removeAll(trashPath);
-    QGuiApplication::clipboard()->setText(vela::shellArguments(files));
+    QGuiApplication::clipboard()->setText(vela::shellArguments(withoutTrash(paths)));
 }
 
 void DesktopModel::compress(const QStringList& paths, const QString& format, const QVariant& snapshot)

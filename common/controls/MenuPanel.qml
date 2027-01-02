@@ -466,14 +466,13 @@ Item {
                     }
 
                     // Group title
-                    Text {
+                    CaptionText {
                         visible: row.entry.header !== undefined
                         x: 16
                         anchors.verticalCenter: parent.verticalCenter
                         textFormat: Text.PlainText
                         text: row.entry.header || ""
                         color: panel.detail
-                        font.pixelSize: Theme.fontCaption
                         font.weight: Font.DemiBold
                     }
 
@@ -541,7 +540,7 @@ Item {
                             }
                         }
 
-                        Text {
+                        BodyText {
                             x: panel.textLeft
                             width: parent.width - x - 16 - (row.entry.children || row.entry.pin ? 28 : 0) - shortcutText.implicitWidth
                             anchors.verticalCenter: parent.verticalCenter
@@ -553,17 +552,15 @@ Item {
                                 return panel.keyboardMode ? panel.styledText(label) : panel.plainText(label)
                             }
                             color: row.usable ? row.content : panel.detail
-                            font.pixelSize: Theme.fontBody
                             font.weight: row.selected ? Theme.weightLabel : Font.Normal
                             elide: Text.ElideRight
                         }
-                        Text {
+                        CaptionText {
                             id: shortcutText
                             anchors { right: parent.right; rightMargin: row.entry.children ? 36 : 16; verticalCenter: parent.verticalCenter }
                             textFormat: Text.PlainText
                             text: row.entry.shortcut || ""
                             color: panel.detail
-                            font.pixelSize: Theme.fontCaption
                         }
                         // Submenu arrow.
                         Loader {

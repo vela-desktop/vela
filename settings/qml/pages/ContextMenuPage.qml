@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import Vela.Controls
 
 // Personalization > Context menu: which entries Vela's right-click menus
 // show (docs/renderer.md §14.12). One card per menu, opened to a switch per
@@ -144,16 +143,14 @@ Page {
     }
 
     CardGroup {
-        Card {
+        ActionCard {
             icon: "edit-undo"
             title: qsTr("Show every entry again")
             description: qsTr("All the entries you turned off come back in every menu")
-            trailing: Button {
-                objectName: "showAll"
-                text: qsTr("Show all")
-                usable: Prefs.hiddenMenuEntries.length > 0
-                onClicked: Prefs.showAllMenuEntries()
-            }
+            buttonName: "showAll"
+            buttonText: qsTr("Show all")
+            usable: Prefs.hiddenMenuEntries.length > 0
+            onTriggered: Prefs.showAllMenuEntries()
         }
     }
 }

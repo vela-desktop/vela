@@ -6,6 +6,7 @@
 // times and the wlr_renderer wlroots sees.
 
 #include "render/render.h"
+#include "listen.h"
 #include "alloc/alloc.h"
 #include "render/wait_arrays.h"
 #include "sync.h"
@@ -287,10 +288,7 @@ static void drain_retired_images(struct vela_renderer *r, bool gpu_done)
 static void destroy(struct vela_renderer *r)
 {
     r->destroying = true;
-    if (r->retire_timer) {
-        wl_event_source_remove(r->retire_timer);
-        r->retire_timer = NULL;
-    }
+    vela_remove_source(&r->retire_timer);
     if (r->retire_watch) {
         wl_event_source_remove(r->retire_watch);
         close(r->retire_watch_fd);

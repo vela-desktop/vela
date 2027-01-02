@@ -215,24 +215,14 @@ Window {
         color: card.highlighted || cardHover.hovered ? Theme.subtleHover : Theme.subtleRest
 
         HoverHandler { id: cardHover }
-        Row {
+        PreviewHeading {
             id: header
             x: 10
             y: 8
             width: parent.width - 20 - (closable ? 24 : 0)
-            spacing: 8
-            WindowIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                identifier: card.identifier
-            }
-            Text {
-                width: header.width - 24
-                anchors.verticalCenter: parent.verticalCenter
-                text: card.title
-                color: Theme.text
-                font.pixelSize: Theme.fontCaption
-                elide: Text.ElideRight
-            }
+            centered: true
+            identifier: card.identifier
+            title: card.title
         }
         Item {
             id: previewArea
@@ -250,25 +240,12 @@ Window {
             }
         }
         // A group opened by touch has no hover to reveal Close.
-        Fill {
+        CloseButton {
             visible: card.closable && (cardHover.hovered || !!(Menus.preview && Menus.preview.touch))
             anchors { right: parent.right; top: parent.top; margins: 4 }
-            width: 28
-            height: 24
             radius: Theme.nested(parent.radius, 4, Theme.radius) // 4 inside the card
-            color: closeMouse.containsMouse ? "#c42b1c" : "#00c42b1c"
-            Text {
-                anchors.centerIn: parent
-                text: "✕"
-                color: closeMouse.containsMouse ? "white" : Theme.text
-                font.pixelSize: 11
-            }
-            MouseArea {
-                id: closeMouse
-                anchors.fill: parent
-                hoverEnabled: true
-                onClicked: card.closeRequested()
-            }
+            pixelSize: 11
+            onClicked: card.closeRequested()
         }
     }
 
@@ -344,7 +321,7 @@ Window {
                 onHoveredChanged: Menus.previewHovered = hovered
             }
 
-            Text {
+            CaptionText {
                 id: attentionTitle
                 visible: root.attentionLabel !== ""
                 x: 10
@@ -352,7 +329,6 @@ Window {
                 width: parent.width - 20
                 text: root.attentionLabel
                 elide: Text.ElideRight
-                font.pixelSize: Theme.fontCaption
                 color: Theme.text
             }
             Flickable {
@@ -418,17 +394,10 @@ Window {
                                 }
                             }
 
-                            WindowThumbnail {
-                                id: thumbnail
-                                anchors.fill: parent
+                            PreviewImage {
+                                identifier: windowCard.modelData.id
                                 previews: photos
-                                identifier: windowCard.modelData.id
-                            }
-                            WindowIcon {
-                                anchors.centerIn: parent
-                                visible: thumbnail.status !== Image.Ready
-                                identifier: windowCard.modelData.id
-                                size: 40
+                                iconSize: 40
                             }
                         }
                     }
@@ -475,18 +444,11 @@ Window {
                                         width: (modelData.tile[2] - modelData.tile[0]) / 12 * screenShape.width - 2
                                         height: (modelData.tile[3] - modelData.tile[1]) / 12 * screenShape.height - 2
                                         clip: true
-                                        WindowThumbnail {
-                                            id: memberThumb
-                                            anchors.fill: parent
-                                            fillMode: Image.PreserveAspectCrop
+                                        PreviewImage {
+                                            identifier: member.modelData.id
                                             previews: photos
-                                            identifier: member.modelData.id
-                                        }
-                                        WindowIcon {
-                                            anchors.centerIn: parent
-                                            visible: memberThumb.status !== Image.Ready
-                                            identifier: member.modelData.id
-                                            size: 20
+                                            iconSize: 20
+                                            fillMode: Image.PreserveAspectCrop
                                         }
                                     }
                                 }

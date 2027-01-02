@@ -23,26 +23,24 @@ Page {
         title: qsTr("Visual effects")
         SwitchRow {
             icon: "preferences-desktop-effects"
-            title: qsTr("Animation effects")
+            title: qsTranslate("SettingsCatalog", "Animation effects")
             description: qsTr("Windows and panels move as they open, close and change. Off, they only fade, briefly")
             checked: Prefs.animationEffects
             onRequested: value => Prefs.animationEffects = value
         }
         Card {
             icon: "chronometer"
-            title: qsTr("Animation duration")
+            title: qsTranslate("SettingsCatalog", "Animation duration")
             description: qsTr("How long they take, compared with Vela's suggested durations (the mark). Double-click the knob to go back to them")
             enabled: Prefs.animationEffects
             opacity: enabled ? 1 : 0.5
             trailing: Row {
                 spacing: 12
-                Text {
+                BodyText {
                     anchors.verticalCenter: parent.verticalCenter
                     text: durationSlider.value === page.suggestedDuration
                         ? qsTr("%1% (suggested)").arg(Math.round(durationSlider.value))
                         : qsTr("%1%").arg(Math.round(durationSlider.value))
-                    color: Theme.text
-                    font.pixelSize: Theme.fontBody
                 }
                 Slider {
                     id: durationSlider
@@ -65,7 +63,7 @@ Page {
         title: qsTr("Vision")
         SwitchRow {
             icon: "zoom-in"
-            title: qsTr("Magnifier")
+            title: qsTranslate("SettingsCatalog", "Magnifier")
             description: qsTr("Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it")
             checked: Prefs.magnifier
             onRequested: value => Prefs.magnifier = value
@@ -80,7 +78,7 @@ Page {
         }
         SwitchRow {
             icon: "preferences-desktop-color"
-            title: qsTr("Color filters")
+            title: qsTranslate("SettingsCatalog", "Color filters")
             description: qsTr("To see photos and colors better, or to tell colors apart with color blindness")
             checked: Prefs.colorFilter
             onRequested: value => Prefs.colorFilter = value
@@ -106,7 +104,7 @@ Page {
         TouchLink { accessibility: true }
         SwitchRow {
             icon: "input-keyboard"
-            title: qsTr("Sticky keys")
+            title: qsTranslate("SettingsCatalog", "Sticky keys")
             description: qsTr("Shift, Ctrl, Alt and Win pressed and released apply to the next key: shortcuts are typed one key at a time. Pressed twice, they stay locked")
             checked: Prefs.stickyKeys
             onRequested: value => Prefs.stickyKeys = value

@@ -46,12 +46,10 @@ Button {
                         menu.close()
                         entry.modelData.action()
                     }
-                    contentItem: Text {
+                    contentItem: BodyText {
                         id: label
                         leftPadding: 8
                         text: entry.text
-                        color: Theme.text
-                        font.pixelSize: Theme.fontBody
                         verticalAlignment: Text.AlignVCenter
                     }
                 }

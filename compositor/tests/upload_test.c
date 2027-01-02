@@ -37,6 +37,7 @@ static struct wl_event_source *add_timer(struct wl_event_loop *loop, wl_event_lo
 #include "alloc_count.h"
 #define VELA_TEST_CUSTOM_BARRIERS
 #include "vulkan_stubs.h"
+#include "test_dmabuf.h"
 
 #define BUDGET (VELA_UPLOAD_MAX_CHUNKS * VELA_UPLOAD_PIECE_BYTES)
 #define BPP 4
@@ -769,49 +770,6 @@ static void drop_shm(struct shm_buffer *shm)
 {
     wlr_buffer_unlock(&shm->base);
     wlr_buffer_drop(&shm->base);
-}
-
-// A render target: a "dmabuf" whose descriptor is a memfd.
-struct target_buffer {
-    struct wlr_buffer base;
-    int fd;
-};
-
-static void target_destroy(struct wlr_buffer *buffer)
-{
-    struct target_buffer *target = wl_container_of(buffer, target, base);
-    close(target->fd);
-    free(target);
-}
-
-static bool target_dmabuf(struct wlr_buffer *buffer, struct wlr_dmabuf_attributes *attributes)
-{
-    struct target_buffer *target = wl_container_of(buffer, target, base);
-    *attributes = (struct wlr_dmabuf_attributes) {
-        .width = buffer->width,
-        .height = buffer->height,
-        .format = DRM_FORMAT_ARGB8888,
-        .modifier = DRM_FORMAT_MOD_LINEAR,
-        .n_planes = 1,
-        .fd = { target->fd },
-        .stride = { (uint32_t)buffer->width * BPP },
-    };
-    return true;
-}
-
-static const struct wlr_buffer_impl target_impl = {
-    .destroy = target_destroy,
-    .get_dmabuf = target_dmabuf,
-};
-
-static struct wlr_buffer *new_target(int width, int height)
-{
-    struct target_buffer *target = calloc(1, sizeof(*target));
-    assert(target);
-    wlr_buffer_init(&target->base, &target_impl, width, height);
-    target->fd = memfd_create("vela-upload-test", MFD_CLOEXEC);
-    assert(target->fd >= 0);
-    return wlr_buffer_lock(&target->base);
 }
 
 // ------------------------------------------------------------ fixture --

@@ -9,13 +9,12 @@ import Vela.Controls
 // The Details view: Name, Date modified, Type, Size (and Location in search
 // results); clicking a header sorts, dragging a column border resizes it, and
 // columns wider than the viewport scroll horizontally.
-Item {
-    id: view
-    property var tab
-    property bool chooser: false
-    property var operations: null
-    readonly property var hostWindow: Window.window
-    property var model: tab.model
+FolderView {
+    id: details
+    viewport: list
+    scroll: touchScroll
+    bar: scrollBar
+    itemHeight: rowHeight
     readonly property int rowHeight: 32
     readonly property bool searching: model.search !== ""
 
@@ -79,17 +78,10 @@ Item {
         if (key === Qt.Key_PageDown) return Math.min(model.count - 1, c + visible)
         return c
     }
-    property Item renameTarget
-    readonly property alias viewport: list
     function renameRect() {
         const item = renameTarget
         if (!item) return Qt.rect(0, 0, 0, 0)
         return Qt.rect(columnX(0) + 26, item.y - list.contentY, nameWidth - 30, item.height)
-    }
-    function ensureVisible(row) {
-        if (row < 0) return
-        position.pending = false
-        list.positionViewAtIndex(row, ListView.Contain)
     }
 
     // The header.
@@ -99,36 +91,36 @@ Item {
         height: 32
         clip: true
         Repeater {
-            model: view.columns
+            model: details.columns
             delegate: Item {
                 id: column
                 objectName: "fileColumn:" + modelData.key
                 required property var modelData
                 required property int index
-                x: view.columnX(index)
-                width: view.columnWidth(modelData.key)
+                x: details.columnX(index)
+                width: details.columnWidth(modelData.key)
                 height: columnHeaders.height
                 activeFocusOnTab: modelData.key >= 0
                 Accessible.role: modelData.key >= 0 ? Accessible.Button : Accessible.ColumnHeader
                 Accessible.name: modelData.title
-                Accessible.description: view.model.sortColumn !== modelData.key ? ""
-                    : view.model.sortDescending ? qsTr("Sorted descending") : qsTr("Sorted ascending")
+                Accessible.description: details.model.sortColumn !== modelData.key ? ""
+                    : details.model.sortDescending ? qsTr("Sorted descending") : qsTr("Sorted ascending")
                 Accessible.onPressAction: sort()
                 function sort() {
-                    if (modelData.key >= 0 && enabled && visible && !view.hostWindow?.inputBlocked)
-                        view.model.sortBy(modelData.key, view.model.sortColumn === modelData.key && !view.model.sortDescending)
+                    if (modelData.key >= 0 && enabled && visible && !details.hostWindow?.inputBlocked)
+                        details.model.sortBy(modelData.key, details.model.sortColumn === modelData.key && !details.model.sortDescending)
                 }
                 onActiveFocusChanged: {
                     if (!activeFocus) return
-                    if (x < 4) view.scrollHorizontalBy(x - 4)
-                    else if (x + width > view.width - 4) view.scrollHorizontalBy(x + width - view.width + 4)
+                    if (x < 4) details.scrollHorizontalBy(x - 4)
+                    else if (x + width > details.width - 4) details.scrollHorizontalBy(x + width - details.width + 4)
                 }
                 Keys.onReturnPressed: event => { if (!event.isAutoRepeat) sort() }
                 Keys.onEnterPressed: event => { if (!event.isAutoRepeat) sort() }
                 Keys.onSpacePressed: event => { if (!event.isAutoRepeat) sort() }
                 FocusRing { visible: column.activeFocus; anchors.margins: 1; z: 2 }
                 // The border's handle reaches into the next column: above it.
-                z: view.columns.length - index
+                z: details.columns.length - index
                 Fill {
                     anchors { fill: parent; topMargin: 2; bottomMargin: 2 }
                     radius: Theme.radius
@@ -144,10 +136,10 @@ Item {
                 }
                 RoleText {
                     role: RoleText.Indicator
-                    visible: view.model.sortColumn === column.modelData.key
+                    visible: details.model.sortColumn === column.modelData.key
                     anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                    text: view.model.sortDescending ? "⌄" : "⌃"
-                    topPadding: view.model.sortDescending ? -4 : 4
+                    text: details.model.sortDescending ? "⌄" : "⌃"
+                    topPadding: details.model.sortDescending ? -4 : 4
                 }
                 MouseArea {
                     id: headerMouse
@@ -168,8 +160,8 @@ Item {
                     cursorShape: Qt.SplitHCursor
                     property real startX
                     property real startWidth
-                    onPressed: mouse => { startX = mapToItem(view, mouse.x, 0).x; startWidth = column.width }
-                    onPositionChanged: mouse => view.setColumnWidth(column.modelData.key, startWidth + mapToItem(view, mouse.x, 0).x - startX)
+                    onPressed: mouse => { startX = mapToItem(details, mouse.x, 0).x; startWidth = column.width }
+                    onPositionChanged: mouse => details.setColumnWidth(column.modelData.key, startWidth + mapToItem(details, mouse.x, 0).x - startX)
                 }
             }
         }
@@ -178,176 +170,75 @@ Item {
     ListView {
         id: list
         anchors { left: parent.left; right: parent.right; top: columnHeaders.bottom; bottom: parent.bottom }
-        model: view.model
+        model: details.model
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         reuseItems: true
         cacheBuffer: 320
-        currentIndex: view.model.currentIndex
+        currentIndex: details.model.currentIndex
         highlightFollowsCurrentItem: false
         rightMargin: 8
         bottomMargin: 24
         interactive: false // TouchScroll handles fingers, mouse drags select
         WheelScroll {
-            area: view
+            area: details
             zooms: true
-            ownSideways: view.maxHorizontalOffset > 0
-            onSideways: distance => view.scrollHorizontalBy(distance)
+            ownSideways: details.maxHorizontalOffset > 0
+            onSideways: distance => details.scrollHorizontalBy(distance)
         }
 
-        ViewPosition { id: position; fileView: view }
-
-        SelectionBand {
-            scroll: touchScroll
-            viewport: list
-            folder: view.model
-            tab: view.tab
-            scroller: scrollBar
-            scrollStep: 18
-            acceptedButtons: view.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
-            rowsIn: (left, top, right, bottom) => {
-                const first = Math.max(0, Math.floor(top / view.rowHeight))
-                const last = Math.min(view.model.count - 1, Math.floor(bottom / view.rowHeight))
-                const rows = []
-                for (let r = first; r <= last; ++r) rows.push(r)
-                return rows
-            }
-        }
-
-        delegate: Item {
+        delegate: FileDelegate {
             id: row
-            required property int index
-            required property string name
-            required property string path
-            required property string url
-            required property bool isDir
-            required property bool selected
-            required property bool isCut
-            required property bool isLink
-            required property string iconName
-            required property bool hasThumbnail
-            required property var modified
-            required property string modifiedText
-            required property string type
-            required property string sizeText
-            required property string location
+            folder: details
             required property string originalLocation
             width: list.width - 8
-            height: view.rowHeight
-            Accessible.role: Accessible.ListItem
-            Accessible.name: row.name
-            property bool pooled: false
-            Accessible.ignored: pooled
-            Accessible.description: [type, sizeText, modifiedText, view.model.search ? location : ""].filter(Boolean).join(", ")
-            Accessible.selectable: true
-            Accessible.selected: selected
-            Accessible.focusable: true
-            Accessible.focused: !pooled && !!view.tab.viewFocused && view.model.currentIndex === index
-            Accessible.onPressAction: {
-                if (!pooled && enabled && visible && index >= 0 && view.model.pathAt(index) === path
-                        && !view.hostWindow?.inputBlocked) view.tab.activate(index)
-            }
-            readonly property bool editing: !view.chooser && view.tab.renamingPath === row.path
-            onEditingChanged: {
-                if (editing) view.renameTarget = row
-                else if (view.renameTarget === row) view.renameTarget = null
-            }
             // A recycled row takes its new file's state at once.
-            ListView.onPooled: { pooled = true; fill.animated = false }
-            ListView.onReused: { pooled = false; fill.animated = true }
+            ListView.onPooled: { pooled = true; animated = false }
+            ListView.onReused: { pooled = false; animated = true }
 
-            Fill {
-                id: fill
-                objectName: "rowFill"
-                x: 4
-                width: parent.width - 4
-                height: parent.height - 2
-                y: 1
-                radius: Theme.radius
-                color: rowDrop.containsDrag ? Theme.selectionHover
-                    : row.selected ? (rowMouse.containsMouse ? Theme.selectionHover : Theme.selection)
-                    : rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                border.width: view.model.currentIndex === row.index && view.tab.viewFocused ? 1 : 0
-                border.color: Theme.focusRing
-            }
-
-            FileIcon {
-                x: view.columnX(0) + 4
-                anchors.verticalCenter: parent.verticalCenter
-                size: 16
-                path: row.path
-                iconName: row.iconName
-                thumbnail: row.hasThumbnail
-                modified: row.modified
-                cut: row.isCut
-                link: row.isLink
-            }
+            icon.x: details.columnX(0) + 4
+            icon.anchors.verticalCenter: row.verticalCenter
+            icon.size: 16
             RoleText {
                 visible: !row.editing
-                x: view.columnX(0) + 30
-                width: view.nameWidth - 34
+                x: details.columnX(0) + 30
+                width: details.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
                 opacity: row.isCut ? 0.6 : 1
                 elide: Text.ElideRight
             }
             Repeater {
-                model: view.columns.slice(1)
+                model: details.columns.slice(1)
                 delegate: RoleText {
                     role: RoleText.Detail
                     required property var modelData
                     required property int index
-                    x: view.columnX(index + 1) + 8
-                    width: view.columnWidth(modelData.key) - 16
+                    x: details.columnX(index + 1) + 8
+                    width: details.columnWidth(modelData.key) - 16
                     anchors.verticalCenter: row.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
-                        : view.tab.isTrash ? row.originalLocation : row.location
+                        : details.tab.isTrash ? row.originalLocation : row.location
                     horizontalAlignment: modelData.key === 3 ? Text.AlignRight : Text.AlignLeft
                     elide: modelData.key === -1 ? Text.ElideMiddle : Text.ElideRight
-                }
-            }
-
-            FileItemArea {
-                id: rowMouse
-                anchors.fill: parent
-                tab: view.tab
-                entry: row
-                scroll: touchScroll
-                chooser: view.chooser
-                dragIconSize: 32
-            }
-            // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
-            DropArea {
-                id: rowDrop
-                anchors.fill: parent
-                enabled: !view.chooser && !!view.operations && row.isDir
-                onEntered: drag => {
-                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
-                }
-                onDropped: drop => {
-                    const urls = drop.urls.map(u => u.toString())
-                    if (urls.indexOf(row.url) >= 0) return
-                    const act = view.operations.dropActionFromModifiers()
-                    view.operations.drop(urls, row.path, act)
-                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
         }
     }
 
     FolderStatus {
-        folder: view.model
-        tab: view.tab
+        folder: details.model
+        tab: details.tab
         anchors { left: list.left; right: list.right; top: list.top; margins: Theme.pageInset }
     }
 
     TouchScroll {
         id: touchScroll
         viewport: list
-        enabled: view.chooser || !view.tab.quickPeekVisible
+        enabled: details.chooser || !details.tab.quickPeekVisible
         bars: [scrollBar, hScrollBar]
-        onSideways: distance => view.scrollHorizontalBy(distance)
+        onSideways: distance => details.scrollHorizontalBy(distance)
     }
     ScrollBar {
         id: scrollBar
@@ -357,11 +248,11 @@ Item {
     Item {
         id: hScrollBar
         objectName: "horizontalScrollBar"
-        visible: view.maxHorizontalOffset > 0
+        visible: details.maxHorizontalOffset > 0
         anchors { left: list.left; right: scrollBar.visible ? scrollBar.left : list.right; bottom: list.bottom; margins: 2 }
         height: hHover.hovered || hDrag.pressed ? 12 : 6
         Behavior on height { NumberAnimation { duration: Theme.fast } }
-        readonly property real ratio: view.totalColumnsWidth > 0 ? Math.min(1, view.width / view.totalColumnsWidth) : 1
+        readonly property real ratio: details.totalColumnsWidth > 0 ? Math.min(1, details.width / details.totalColumnsWidth) : 1
         Rectangle {
             anchors.fill: parent
             radius: height / 2
@@ -373,8 +264,8 @@ Item {
             y: 2
             height: parent.height - 4
             width: Math.max(32, hScrollBar.width * hScrollBar.ratio)
-            x: view.maxHorizontalOffset > 0
-                ? (hScrollBar.width - width) * (view.horizontalOffset / view.maxHorizontalOffset) : 0
+            x: details.maxHorizontalOffset > 0
+                ? (hScrollBar.width - width) * (details.horizontalOffset / details.maxHorizontalOffset) : 0
             radius: height / 2
             color: hHover.hovered || hDrag.pressed ? Theme.scrollThumbHover : Theme.scrollThumb
         }
@@ -394,28 +285,8 @@ Item {
             function move(x) {
                 const track = Math.max(1, hScrollBar.width - hThumb.width)
                 const left = Math.max(0, Math.min(track, x - grab))
-                view.horizontalOffset = (left / track) * view.maxHorizontalOffset
+                details.horizontalOffset = (left / track) * details.maxHorizontalOffset
             }
-        }
-    }
-    // Ctrl + wheel, over the header too.
-    WheelHandler {
-        target: null
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        acceptedModifiers: Qt.ControlModifier
-        onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
-    }
-
-    // Files dropped in the folder's space.
-    DropArea {
-        enabled: !view.chooser && !!view.operations
-        anchors.fill: list
-        z: -2
-        onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
-        onDropped: drop => {
-            const act = view.operations.dropActionFromModifiers()
-            view.tab.dropHere(drop.urls.map(u => u.toString()), act)
-            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }
 }

@@ -496,11 +496,6 @@ void TaskbarModel::sendButtonRects()
     }
 }
 
-int TaskbarModel::rowCount(const QModelIndex& parent) const
-{
-    return parent.isValid() ? 0 : int(m_items.size());
-}
-
 QVariant TaskbarModel::data(const QModelIndex& index, int role) const
 {
     if (!index.isValid() || index.row() < 0 || index.row() >= m_items.size()) {

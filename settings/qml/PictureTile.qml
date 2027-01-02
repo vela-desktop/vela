@@ -89,21 +89,17 @@ T.AbstractButton {
             y: pictureBox.y + pictureBox.height + 10
             width: parent.width - 24 - (tile.selected ? check.width + 8 : 0)
             spacing: 1
-            Text {
+            BodyText {
                 width: parent.width
                 text: tile.text
                 textFormat: Text.PlainText
-                color: Theme.text
-                font.pixelSize: Theme.fontBody
                 elide: Text.ElideRight
             }
-            Text {
+            CaptionText {
                 // Its line even when empty: the tiles of a row stay as tall.
                 width: parent.width
                 text: tile.subtitle
                 textFormat: Text.PlainText
-                color: Theme.textSecondary
-                font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight
             }
         }

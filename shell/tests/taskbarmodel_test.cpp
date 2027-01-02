@@ -21,7 +21,6 @@
 #include <QAbstractItemModelTester>
 #include <QDBusConnection>
 #include <QDBusMessage>
-#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QSettings>
 #include <QSignalSpy>
@@ -722,17 +721,10 @@ private slots:
 
 int main(int argc, char** argv)
 {
-    if (!isolate()) {
-        return 1;
-    }
     qputenv("QT_QPA_PLATFORM", "offscreen");
     // No portal started on the private bus: it would outlive the test.
     qputenv("QT_NO_XDG_DESKTOP_PORTAL", "1");
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setApplicationName(QStringLiteral("vela-shell"));
-    QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
-    TaskbarModelTest test;
-    return QTest::qExec(&test, argc, argv);
+    return runShellTest<TaskbarModelTest>(argc, argv);
 }
 
 #include "taskbarmodel_test.moc"

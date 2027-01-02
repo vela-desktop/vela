@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "capture_watch.h"
+#include "listen.h"
 
 #include "alloc/alloc.h"
 #include "buffer.h"
@@ -729,12 +730,8 @@ void vela_capture_watch_destroy(struct vela_capture_watch *watch)
     }
     wl_list_remove(&watch->client_created.link);
     wl_list_remove(&watch->new_session.link);
-    if (watch->idle) {
-        wl_event_source_remove(watch->idle);
-    }
-    if (watch->timer) {
-        wl_event_source_remove(watch->timer);
-    }
+    vela_remove_source(&watch->idle);
+    vela_remove_source(&watch->timer);
     free(watch->published);
     free(watch);
 }

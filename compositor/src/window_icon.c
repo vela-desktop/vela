@@ -4,6 +4,7 @@
 #include "window_icon.h"
 
 #include "alloc/alloc.h"
+#include "buffer.h"
 #include "listen.h"
 #include "path_security.h"
 #include "security_policy.h"

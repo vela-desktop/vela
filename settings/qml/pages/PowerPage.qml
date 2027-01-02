@@ -83,11 +83,10 @@ Page {
             Column {
                 visible: page.laptop
                 spacing: 5
-                Text {
+                CaptionText {
                     text: qsTr("On battery")
                     font.bold: page.policy.source === 1
                     color: page.policy.source === 1 ? Theme.accent : Theme.text
-                    font.pixelSize: Theme.fontCaption
                 }
                 Duration {
                     setting: timerRow.setting + "-battery"
@@ -98,12 +97,11 @@ Page {
             }
             Column {
                 spacing: 5
-                Text {
+                CaptionText {
                     visible: page.laptop
                     text: qsTr("Plugged in")
                     font.bold: page.policy.source === 2
                     color: page.policy.source === 2 ? Theme.accent : Theme.text
-                    font.pixelSize: Theme.fontCaption
                 }
                 Duration {
                     setting: timerRow.setting + (page.laptop ? "-ac" : "")
@@ -176,7 +174,7 @@ Page {
         }
         TimerRow {
             icon: "system-suspend"
-            title: qsTr("Suspend after")
+            title: qsTranslate("SettingsCatalog", "Suspend after")
             setting: "suspend"
             visible: page.laptop || !!page.policy.desktop
         }
@@ -201,16 +199,14 @@ Page {
             checked: page.policy["lock-on-idle"] ?? page.prefs.lockOnIdle
             onRequested: value => page.editor.setValue("lock-on-idle", value ? 1 : 0)
         }
-        Card {
+        ChoiceCard {
             visible: page.profiles.length > 1
             icon: "battery-profile-performance"
             title: qsTr("Power mode")
             description: qsTr("Optimize your device based on power use and performance")
-            trailing: Choice {
-                model: page.profiles.map(p => page.profileNames[p])
-                currentIndex: page.profiles.indexOf(page.systemStatus.powerProfile)
-                onChosen: index => page.systemStatus.powerProfile = page.profiles[index]
-            }
+            model: page.profiles.map(p => page.profileNames[p])
+            currentIndex: page.profiles.indexOf(page.systemStatus.powerProfile)
+            onChosen: index => page.systemStatus.powerProfile = page.profiles[index]
         }
     }
 
