@@ -2868,6 +2868,13 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -4478,7 +4485,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -4490,14 +4497,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>%1 is in use</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4514,6 +4513,22 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Original author: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4954,7 +4969,15 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Check the selected styles to use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5088,10 +5111,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>This theme has problems</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5101,6 +5120,22 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>System default (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This style is missing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

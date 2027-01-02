@@ -2873,6 +2873,13 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -4483,8 +4490,8 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Del tema, tal como lo dibuja %1</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation>&quot;%1&quot; no está instalado: se está usando el aspecto del tema</translation>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
+        <translation type="unfinished">&quot;%1&quot; no está instalado</translation>
     </message>
 </context>
 <context>
@@ -4496,14 +4503,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>%1 is in use</source>
         <translation>%1 está en uso</translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation>&quot;%1&quot; no está instalado</translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation>vela.conf menciona un estilo que Vela no puede encontrar, por lo que se está usando el aspecto del tema. Elige uno de los siguientes</translation>
     </message>
     <message>
         <source>From the theme</source>
@@ -4520,6 +4519,22 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Original author: %1</source>
         <translation>Autor original: %1</translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Your own styles: a file in ~/.config/vela/themes/%1/&lt;name&gt;.conf appears here</source>
@@ -4959,8 +4974,16 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>%1 está en uso</translation>
     </message>
     <message>
+        <source>Check the selected styles to use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
         <translation>Vela no puede usar este archivo: es demasiado grande o es de otra versión</translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Original author: %1</source>
@@ -5093,10 +5116,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>&quot;%1&quot; no está instalado</translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation>vela.conf indica un tema que Vela no encuentra: se usa el aspecto propio de Vela</translation>
-    </message>
-    <message>
         <source>This theme has problems</source>
         <translation>Este tema tiene problemas</translation>
     </message>
@@ -5107,6 +5126,22 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>System default (%1)</source>
         <translation>Predeterminado del sistema (%1)</translation>
+    </message>
+    <message>
+        <source>This style is missing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>System appearance</source>
