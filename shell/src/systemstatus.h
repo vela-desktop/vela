@@ -37,6 +37,7 @@ class SystemStatus : public QObject {
     Q_PROPERTY(int wifiStrength READ wifiStrength NOTIFY networkChanged)
     Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY networkChanged)
     Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY networkChanged)
+    Q_PROPERTY(bool wifiRadioEnabled READ wifiRadioEnabled NOTIFY networkChanged)
     // Battery
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
@@ -72,6 +73,8 @@ public:
     bool wifiAvailable() const { return m_wifiAvailable; }
     // What the user asked for until NetworkManager has done it (requested.h).
     bool wifiEnabled() const { return m_deferredWifi.value_or(m_wifiRequest.value(m_wifiEnabled)); }
+    // Scans need the service's confirmation before they can use the radio.
+    bool wifiRadioEnabled() const { return m_wifiEnabled; }
     Q_INVOKABLE void setWifiEnabled(bool on);
 
     // Airplane mode: no Wi-Fi or Bluetooth.

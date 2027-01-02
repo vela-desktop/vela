@@ -4,7 +4,7 @@
 #ifndef VELA_CURSOR_CONFIG_H
 #define VELA_CURSOR_CONFIG_H
 
-#include "cursor_size.h"
+#include "../../common/src/cursor_size.h"
 
 #include <stdbool.h>
 

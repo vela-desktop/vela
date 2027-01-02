@@ -15,16 +15,13 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "controls.h"
-#include "dates.h"
 #include "fileops.h"
-#include "language.h"
 #include "filethumbnails.h"
 #include "foldermodel.h"
-#include "iconprovider.h"
 #include "places.h"
+#include "pickerprocess.h"
 #include "servicemenus.h"
 #include "systemactions.h"
-#include "windowrecovery.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -79,20 +76,23 @@ int main(int argc, char* argv[])
     QGuiApplication app(argc, argv);
     vela::rendering::selectVulkan();
     QGuiApplication::setApplicationName(QStringLiteral("vela-files"));
-    QQmlApplicationEngine* qmlEngine = nullptr;
-    vela::language::install(QStringLiteral("vela-files"), [&qmlEngine] {
+    auto& ui = vela::controls::Application::start(QStringLiteral("vela-files"));
+    const auto translateName = [] {
         QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
-        vela::dates::Dates::instance()->refresh();
-        if (qmlEngine) {
-            qmlEngine->retranslate();
-        }
-    });
-    QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
+    };
+    translateName();
+    QObject::connect(&ui, &vela::controls::Application::languageChanged, &app, translateName);
     QGuiApplication::setOrganizationName(QStringLiteral("Vela"));
     QGuiApplication::setDesktopFileName(QStringLiteral("vela-files"));
     QGuiApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("system-file-manager")));
 
     QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
+
+    // A portal has one private channel. Never interpret its switch as a
+    // file path, start transfers, or show an unrelated recovery dialog.
+    if (argc == 2 && QString::fromLocal8Bit(argv[1]) == QLatin1String("--portal")) {
+        return vela::files::runPicker(ui);
+    }
 
     // Where to open: the given folders or files (each file opens its parent folder selected).
     QVariantList startLocations;
@@ -165,12 +165,8 @@ int main(int argc, char* argv[])
     ServiceMenus serviceMenus;
 
     QQmlApplicationEngine engine;
-    qmlEngine = &engine;
-    // Theme and Style (the apps' mode, the accent and Mica from the shell;
-    // icons from the matching theme, breeze or breeze-dark): Vela.Controls.
-    Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    Appearance* style = ui.attach(engine, apps.applicationIconPaths());
     QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
-    engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Apps"), &apps);
@@ -183,9 +179,7 @@ int main(int argc, char* argv[])
         QStringLiteral("StartLocation"), startLocations.first().toMap().value(QStringLiteral("location")));
     context->setContextProperty(
         QStringLiteral("StartSelection"), startLocations.first().toMap().value(QStringLiteral("select")));
-    engine.loadFromModule("Vela.Files", "Main");
-    auto* window =
-        engine.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    auto* window = ui.loadWindow(engine, QStringLiteral("Vela.Files"), QStringLiteral("Main"));
     if (!window) {
         if (transferMode) {
             vela::files::notifyTransferStartupFailure(
@@ -221,8 +215,6 @@ int main(int argc, char* argv[])
         });
     }
 
-    vela::rendering::requireVulkan(window);
-    vela::controls::recoverAfterReconnect(window);
     QObject::connect(
         window, &QQuickWindow::frameSwapped, window,
         [window, timing, sinceMain, apps = &apps, style, ops = &ops] {

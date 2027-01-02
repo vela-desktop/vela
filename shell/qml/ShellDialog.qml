@@ -30,12 +30,6 @@ Window {
         motion.close()
     }
 
-    // Centered in the output, including the space for the shadow.
-    function screenPoint(item, x, y) {
-        const p = item.mapToItem(null, x, y)
-        return Qt.point((Screen.width - width) / 2 + p.x, (Screen.height - height) / 2 + p.y)
-    }
-
     ShadowRoom {
         panels: [dialog.dialogPanel]
         onOutside: dialog.outside()

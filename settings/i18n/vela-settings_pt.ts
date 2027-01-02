@@ -2871,6 +2871,13 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -4481,8 +4488,8 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Do tema, como %1 o desenha</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation>&quot;%1&quot; não está instalado: o visual do tema está em uso</translation>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
+        <translation type="unfinished">&quot;%1&quot; não está instalado</translation>
     </message>
 </context>
 <context>
@@ -4494,14 +4501,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>%1 is in use</source>
         <translation>%1 está em uso</translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation>&quot;%1&quot; não está instalado</translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation>vela.conf indica um estilo que o Vela não encontra, portanto o visual do tema está em uso. Escolha um abaixo</translation>
     </message>
     <message>
         <source>From the theme</source>
@@ -4518,6 +4517,22 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Original author: %1</source>
         <translation>Autor original: %1</translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Your own styles: a file in ~/.config/vela/themes/%1/&lt;name&gt;.conf appears here</source>
@@ -4957,8 +4972,16 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>%1 está em uso</translation>
     </message>
     <message>
+        <source>Check the selected styles to use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
         <translation>O Vela não pode usar este arquivo: muito grande ou para outra versão</translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Original author: %1</source>
@@ -5043,6 +5066,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>This style is missing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>not a key=value line</source>
         <translation>não é uma linha key=value</translation>
     </message>
@@ -5095,12 +5126,16 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>&quot;%1&quot; não está instalado</translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation>vela.conf indica um tema que o Vela não encontra: o visual próprio do Vela é usado</translation>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>This theme has problems</source>
         <translation>Este tema tem problemas</translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Vela uses what it can and skips the rest</source>

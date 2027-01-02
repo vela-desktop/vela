@@ -22,10 +22,15 @@ Item {
     required property string iconName
     required property bool hasThumbnail
     required property var modified
+    required property string modifiedText
+    required property string type
+    required property string sizeText
+    required property string location
+    property bool pooled: false
     readonly property bool gridCell: folder.itemWidth > 0
     property alias animated: fill.animated
     property alias icon: picture
-    readonly property bool editing: folder.tab.renamingPath === file.path
+    readonly property bool editing: !folder.chooser && folder.tab.renamingPath === file.path
     onEditingChanged: {
         if (editing) folder.renameTarget = file
         else if (folder.renameTarget === file) folder.renameTarget = null
@@ -33,6 +38,16 @@ Item {
     height: folder.itemHeight
     Accessible.role: Accessible.ListItem
     Accessible.name: file.name
+    Accessible.ignored: pooled
+    Accessible.description: [type, sizeText, modifiedText, folder.model.search ? location : ""].filter(Boolean).join(", ")
+    Accessible.selectable: true
+    Accessible.selected: selected
+    Accessible.focusable: true
+    Accessible.focused: !pooled && !!folder.tab.viewFocused && folder.model.currentIndex === index
+    Accessible.onPressAction: {
+        if (!pooled && enabled && visible && index >= 0 && folder.model.pathAt(index) === path
+                && !folder.hostWindow?.inputBlocked) folder.tab.activate(index)
+    }
 
     Fill {
         id: fill
@@ -42,7 +57,7 @@ Item {
         anchors.leftMargin: file.gridCell ? 2 : 4
         anchors.rightMargin: file.gridCell ? 2 : 0
         radius: Theme.radius
-        color: drop.receiving ? Theme.selectionHover
+        color: drop.containsDrag ? Theme.selectionHover
             : file.selected ? (area.containsMouse ? Theme.selectionHover : Theme.selection)
             : area.containsMouse ? Theme.hoverLayer : Theme.restLayer
         border.width: file.folder.model.currentIndex === file.index && file.folder.tab.viewFocused ? 1 : 0
@@ -66,12 +81,13 @@ Item {
         tab: file.folder.tab
         entry: file
         scroll: file.folder.scroll
+        chooser: file.folder.chooser
         dragIconSize: file.gridCell ? 48 : 32
     }
     FileDrop {
         id: drop
         operations: file.folder.operations
-        enabled: !!operations && file.isDir
+        enabled: !file.folder.chooser && !!operations && file.isDir
         destination: file.path
         excludeUrl: file.url
     }

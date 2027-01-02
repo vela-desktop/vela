@@ -5,6 +5,7 @@
 #include "asyncprocess.h"
 
 #include <QCoreApplication>
+#include <QHash>
 #include <QStandardPaths>
 #include <QVariantMap>
 
@@ -58,6 +59,11 @@ void Network::refresh()
     }
     m_detailsRequested = true;
     refreshWifi();
+    refreshDevices();
+}
+
+void Network::refreshDevices()
+{
     if (m_loadingDevices) {
         m_devicesPending = true;
         return;
@@ -124,8 +130,8 @@ void Network::readDevices(const QByteArray& output, quint64 revision)
                 device[QStringLiteral("ipv6")] = ipv6.join(QStringLiteral(", "));
                 entry = device;
             }
-            if (ok && revision == m_revision) {
-                m_devices = devices;
+            if (ok && revision == m_revision && m_devices != devices) {
+                m_devices = std::move(devices);
                 emit devicesChanged();
             }
             finishDevices(revision);
@@ -136,7 +142,8 @@ void Network::finishDevices(quint64 revision)
 {
     m_loadingDevices = false;
     if (std::exchange(m_devicesPending, false) || revision != m_revision) {
-        refresh();
+        // Wi-Fi runs independently and already handles its own pending reads.
+        refreshDevices();
     }
 }
 
@@ -154,13 +161,18 @@ void Network::refreshWifi()
     m_loadingWifi = true;
     m_wifiPending = false;
     const quint64 revision = m_revision;
+    const quint64 scanRevision = m_scanRevision;
     const QString nmcli = QStringLiteral("nmcli");
     vela::queryProcesses(this,
-        { { QStringLiteral("known"), nmcli, { QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("NAME,TYPE"), QStringLiteral("connection") }, 3000 },
+        { { QStringLiteral("known"), nmcli,
+              { QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("NAME,TYPE"), QStringLiteral("connection") },
+              3000 },
             { QStringLiteral("wifi"), nmcli,
                 { QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
-                    QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"), QStringLiteral("no") }, 3000 } },
-        [this, revision](bool ok, const QMap<QString, QByteArray>& results) {
+                    QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"),
+                    QStringLiteral("--rescan"), QStringLiteral("no") },
+                3000 } },
+        [this, revision, scanRevision](bool ok, const QMap<QString, QByteArray>& results) {
             m_loadingWifi = false;
             const QByteArray known = results.value(QStringLiteral("known"));
             const QByteArray wifi = results.value(QStringLiteral("wifi"));
@@ -172,7 +184,9 @@ void Network::refreshWifi()
                         m_known << f[0];
                     }
                 }
-                readWifi(wifi);
+                // A faster hardware scan supersedes the cached access points.
+                // The saved profiles are still useful for that newer list.
+                publishWifi(scanRevision == m_scanRevision ? readWifi(wifi) : m_wifi);
             }
             if (std::exchange(m_wifiPending, false) || revision != m_revision) {
                 refreshWifi();
@@ -180,10 +194,10 @@ void Network::refreshWifi()
         });
 }
 
-void Network::readWifi(const QByteArray& output)
+QVariantList Network::readWifi(const QByteArray& output)
 {
     QVariantList networks;
-    QStringList seen;
+    QHash<QString, qsizetype> seen;
     for (const QString& line : QString::fromUtf8(output).split(u'\n', Qt::SkipEmptyParts)) {
         const QStringList f = splitTerse(line);
         if (f.size() < 4 || f[1].isEmpty()) {
@@ -192,52 +206,82 @@ void Network::readWifi(const QByteArray& output)
         const bool active = f[0] == QLatin1String("*");
         // The same network from several access points: a single entry (the
         // strongest first).
-        const qsizetype index = seen.indexOf(f[1]);
+        const qsizetype index = seen.value(f[1], -1);
         if (index >= 0) {
             if (active) {
-                QVariantMap entry = networks[index].toMap();
-                entry[QStringLiteral("active")] = true;
-                networks[index] = entry;
+                get<QVariantMap>(networks[index])[QStringLiteral("active")] = true;
             }
             continue;
         }
-        seen << f[1];
+        seen.insert(f[1], networks.size());
         networks.append(QVariantMap {
             { QStringLiteral("ssid"), f[1] },
             { QStringLiteral("signal"), f[2].toInt() },
             { QStringLiteral("secure"), !f[3].isEmpty() && f[3] != QLatin1String("--") },
             { QStringLiteral("active"), active },
-            { QStringLiteral("known"), m_known.contains(f[1]) },
         });
     }
     // The connected one on top, then strongest first.
     std::stable_sort(networks.begin(), networks.end(), [](const QVariant& a, const QVariant& b) {
-        const QVariantMap x = a.toMap();
-        const QVariantMap y = b.toMap();
+        const auto& x = get<QVariantMap>(a);
+        const auto& y = get<QVariantMap>(b);
         if (x[QStringLiteral("active")] != y[QStringLiteral("active")]) {
             return x[QStringLiteral("active")].toBool();
         }
         return x[QStringLiteral("signal")].toInt() > y[QStringLiteral("signal")].toInt();
     });
-    m_wifi = networks;
+    return networks;
+}
+
+void Network::publishWifi(QVariantList networks)
+{
+    for (QVariant& network : networks) {
+        auto& entry = get<QVariantMap>(network);
+        const bool known = m_known.contains(entry.value(QStringLiteral("ssid")).toString());
+        if (entry.value(QStringLiteral("known")) != known) {
+            entry.insert(QStringLiteral("known"), known);
+        }
+    }
+    if (m_wifi == networks) {
+        return;
+    }
+    m_wifi = std::move(networks);
     emit wifiNetworksChanged();
 }
 
 void Network::scan()
 {
-    if (!m_available || m_scanning) {
+    if (!m_available) {
+        return;
+    }
+    if (m_scanning) {
+        m_scanPending = true;
         return;
     }
     m_scanning = true;
-    const quint64 revision = ++m_revision;
     emit scanningChanged();
-    refreshWifi(); // show cached access points while hardware discovery runs
+    if (!m_loadingWifi) {
+        refreshWifi(); // show cached access points while hardware discovery runs
+    }
+    startScan();
+}
+
+void Network::startScan()
+{
+    const quint64 revision = m_revision;
     vela::runProcess(this, QStringLiteral("nmcli"),
-        { QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"), QStringLiteral("device"),
-            QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"), QStringLiteral("yes") },
+        { QStringLiteral("-t"), QStringLiteral("-f"), QStringLiteral("IN-USE,SSID,SIGNAL,SECURITY"),
+            QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("list"), QStringLiteral("--rescan"),
+            QStringLiteral("yes") },
         30000, [this, revision](vela::ProcessResult result) {
             if (result.ok && revision == m_revision && validTerse(result.output, 4)) {
-                readWifi(result.output);
+                ++m_scanRevision;
+                publishWifi(readWifi(result.output));
+            }
+            if (std::exchange(m_scanPending, false)) {
+                // Keep the latest result visible while retrying after a radio change.
+                startScan();
+                return;
             }
             m_scanning = false;
             emit scanningChanged();

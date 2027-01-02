@@ -103,7 +103,7 @@ On Arch, the Beta ([`vela`](../packaging/arch/PKGBUILD.beta)) and Experimental (
 | Audio controls and per-app volumes | PipeWire and WirePlumber (PulseAudio without PipeWire is not supported) |
 | X11 apps and older games | Xwayland |
 | Removable and unmounted storage | UDisks2 |
-| Screen sharing / application portals | `xdg-desktop-portal` with `xdg-desktop-portal-gtk` for file choosers and other generic portals, and `xdg-desktop-portal-wlr` for screenshots and screencasts. KDE is an optional fallback for generic portals if already installed |
+| Screen sharing / application portals | `xdg-desktop-portal` with [Vela](desktop-portals.md) for file selection and appearance, GTK for other portals and wlr for screenshots and screencasts. KDE is an optional fallback |
 | KDE styling and secrets | Appropriate KDE icon/theme/wallet components |
 
 Vela does not install `xdg-desktop-portal-kde` or Plasma Workspace. Konsole and Breeze icons remain default desktop components. BlueZ remains optional for native Vela Bluetooth integration; Bluedevil plus bluez-obex are optional for Bluetooth file sending from Files.
@@ -112,7 +112,7 @@ The Vela compositor and Vulkan renderer are Vela's own; reusing standard Linux s
 
 ## Suggested manual smoke tests
 
-On the affected physical GPU, test login/logout, multiple displays and scaling (arranging them in Settings, unplugging one and plugging it back in), Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume (on a laptop, closing the lid with and without an external display), the taskbar on every display and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Specifically verify the file chooser through a sandboxed application, GTK as the selected generic portal, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, remove GTK only in a disposable test environment and confirm the file chooser still works with KDE installed. After a coordinated Qt and LayerShellQt upgrade, launch the unchanged packages and record any failure before attempting a rebuild. Follow the [Qt upgrade checks](qt-private-api.md).
+On the affected physical GPU, test login/logout, multiple displays and scaling (arranging them in Settings, unplugging one and plugging it back in), Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume (on a laptop, closing the lid with and without an external display), the taskbar on every display and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Verify file selection and editing permissions through a sandboxed application, Vela's application color scheme, GTK for other portals, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, use a disposable environment without the Vela and GTK portal descriptors and check which backend answers the file request. After a coordinated Qt and LayerShellQt upgrade, launch the unchanged packages and record any failure before attempting a rebuild. Follow the [Qt upgrade checks](qt-private-api.md).
 
 ### Sound
 

@@ -40,8 +40,10 @@ Item {
             Transfers.jobs = []
             Sharing.active = false
             Audio.microphoneUsers = []
+            Menus.batteryLabel = "On battery · 80%"
             Status.batteryPresent = false
             Status.powerProfile = "balanced"
+            Status.powerProfiles = ["power-saver", "balanced", "performance"]
             Notifications.history.count = 0
             Shell.superHintsHidden()
             Styles.taskbar.floating = false
@@ -69,7 +71,7 @@ Item {
         }
         function addTray(count) {
             for (let i = Tray.count; i < count; ++i)
-                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
+                Tray.append({ icon: Qt.resolvedUrl("../../images/vela_splash_169.svg").toString(), item: 100 + i, title: "Tray " + i, key: "tray-" + i, attention: false, passive: false })
         }
         function showTray(count) {
             const keys = []
@@ -283,7 +285,16 @@ Item {
                 compare(Menus.entries[0].header, "On battery · 80%")
                 compare(Menus.entries.filter(e => e.radio).map(e => e.checked), [false, true, false])
             }
-            Menus.entries.find(e => e.radio && !e.checked).action()
+            // The service can change the active or available profiles with
+            // the menu still open. Keep each action tied to its original ID.
+            Menus.batteryLabel = "On battery · 79%"
+            compare(Menus.entries[0].header, "On battery · 79%")
+            const profiles = Menus.entries.filter(e => e.radio)
+            Status.powerProfile = "performance"
+            compare(profiles.map(e => e.checked), [false, false, true])
+            Status.powerProfiles = ["performance", "power-saver"]
+            compare(profiles.map(e => e.enabled), [true, false, true])
+            profiles[0].action()
             compare(Status.powerProfile, "power-saver")
         }
 
@@ -713,6 +724,51 @@ Item {
             tryCompare(overflow, "visible", false)
         }
 
+        function test_tray_keeps_the_chosen_item_data() {
+            return [ { tag: "moved", remove: false }, { tag: "gone", remove: true } ]
+        }
+        function test_tray_keeps_the_chosen_item(data) {
+            addTray(3)
+            Tray.setProperty(2, "title", "Tray 1")
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            overflow.requestActivate()
+            tryVerify(() => overflow.active)
+            keyClick(Qt.Key_Right)
+            compare(overflow.selected, 1)
+            if (data.remove)
+                Tray.remove(1)
+            else
+                Tray.move(1, 0, 1)
+            keyClick(Qt.Key_Return)
+            compare(Tray.activatedRow, data.remove ? -1 : 0)
+            if (data.remove) {
+                verify(overflow.visible)
+                keyClick(Qt.Key_Home)
+                keyClick(Qt.Key_Return)
+                compare(Tray.activatedRow, 0)
+            }
+            tryCompare(overflow, "visible", false)
+        }
+
+        function test_tray_reopened_before_empty_close() {
+            addTray(1)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            Tray.clear()
+            addTray(1)
+            Menus.trayOverflow = { bar: b, center: 300, screen: b.screen.name }
+            wait(20)
+            verify(overflow.visible)
+            compare(overflow.selected, 0)
+            Tray.clear()
+            tryCompare(overflow, "visible", false)
+        }
+
         // On every edge: 8 from the taskbar for its own items, 8 past the
         // drawer for the drawer's, and on the screen past a drawer as tall.
         function test_tooltip_rests_past_the_drawer_data() {
@@ -741,6 +797,10 @@ Item {
                 return data.tag === "bottom" ? tooltip.height - p.y - panel.height : data.tag === "top" ? p.y
                     : data.tag === "left" ? p.x : tooltip.width - p.x - panel.width
             }
+            // The previous gesture may have been a touch, which suppresses
+            // tooltips across windows until the mouse moves again.
+            mouseMove(b.contentItem, 2, 2)
+            tryVerify(() => Navigation.hoverAllowed)
             Menus.tooltip = { owner: b, text: "Task view", center: 300, screen: b.screen.name }
             tryVerify(() => tooltip.visible)
             fuzzyCompare(gap(), 8, 1)
@@ -778,6 +838,34 @@ Item {
             tryCompare(b.hiddenTrayIcons, "length", 7)
         }
 
+        function test_tray_preserves_icons_during_refresh_and_reorder() {
+            addTray(4)
+            showTray(2)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            const first = child(b, "trayIcon-0")
+            const second = child(b, "trayIcon-1")
+            const hidden = child(overflow, "trayOverflowIcon-1")
+            Tray.setProperty(0, "title", "New title")
+            Tray.setProperty(3, "title", "New hidden title")
+            compare(child(b, "trayIcon-0"), first)
+            compare(first.entry.title, "New title")
+            compare(child(b, "trayIcon-1"), second)
+            compare(child(overflow, "trayOverflowIcon-1"), hidden)
+            compare(hidden.entry.title, "New hidden title")
+            Config.taskbarTrayShown = ["tray-1", "tray-0"]
+            tryCompare(first, "index", 1)
+            compare(child(b, "trayIcon-0"), second)
+            Tray.remove(2)
+            tryCompare(hidden, "index", 0)
+            compare(hidden.entry.item, 103)
+            compare(hidden.entry.row, 2)
+            mouseClick(hidden)
+            compare(Tray.activatedRow, 2)
+        }
+
         function test_tray_icon_dragged_into_and_out_of_the_drawer() {
             addTray(3)
             Config.taskbarTrayShown = ["gone", "tray-0", "tray-1"]
@@ -792,6 +880,9 @@ Item {
             const to = button.mapToItem(b.contentItem, button.width / 2, button.height / 2)
             mouseMove(b.contentItem, to.x, to.y, -1, Qt.LeftButton)
             compare(b.draggedTrayKey, "tray-0")
+            Tray.setProperty(1, "title", "Another title")
+            compare(child(b, "trayIcon-0"), first)
+            verify(first.dragging)
             mouseRelease(b.contentItem, to.x, to.y)
             tryCompare(Config, "taskbarTrayShown", ["gone", "tray-1"])
             compare(b.draggedTrayKey, "")
@@ -824,6 +915,31 @@ Item {
             compare(b.draggedTrayKey, "tray-1")
             mouseRelease(icon, 10, 40)
             compare(b.draggedTrayKey, "")
+        }
+
+        function test_escape_cancels_drawer_drag_before_release() {
+            addTray(2)
+            showTray(1)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            overflow.requestActivate()
+            tryVerify(() => overflow.active)
+            const icon = child(overflow, "trayOverflowIcon-0")
+            const shown = child(b, "trayIcon-0")
+            const target = shown.mapToItem(b.contentItem, 2, shown.height / 2)
+            const offset = overflow.toBar(Qt.point(0, 0))
+            mousePress(icon, 10, 10)
+            mouseMove(overflow.contentItem, target.x - offset.x, target.y - offset.y, -1, Qt.LeftButton)
+            compare(b.draggedTrayKey, "tray-1")
+            verify(b.trayMarkerX >= 0)
+            keyClick(Qt.Key_Escape)
+            tryCompare(Menus, "trayOverflow", null)
+            compare(b.draggedTrayKey, "")
+            compare(b.trayMarkerX, -1)
+            mouseRelease(b.contentItem, target.x, target.y)
+            compare(Config.taskbarTrayShown, ["tray-0"])
         }
 
         function test_holding_a_tray_icon_never_shows_a_tooltip() {

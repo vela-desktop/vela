@@ -45,16 +45,16 @@ Window {
     Connections {
         target: Shell
         function onSwitcherShown(selected, identifiers) {
+            photos.close()
             windows.clear()
             for (const id of identifiers) {
                 windows.append({
                     identifier: id,
-                    title: Capture.title(id),
-                    revision: 0
+                    title: Capture.title(id)
                 })
             }
             root.selected = selected
-            Capture.capture(identifiers)
+            photos.start(identifiers)
             showDelay.screenName = Shell.panelScreen()
             showDelay.restart()
         }
@@ -63,20 +63,13 @@ Window {
         }
         function onSwitcherHidden() {
             showDelay.stop()
+            photos.close()
             motion.close()
         }
     }
 
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            for (let i = 0; i < windows.count; ++i) {
-                if (windows.get(i).identifier === identifier) {
-                    windows.setProperty(i, "revision", windows.get(i).revision + 1)
-                }
-            }
-        }
-    }
+    WindowPreviews { id: photos }
+    onVisibleChanged: if (!visible && !showDelay.running) photos.close()
 
     // It grows in from 0.96, and goes at once (docs/visual-coherence.md K5).
     // The blurred background only under the panel (the window covers the
@@ -89,7 +82,7 @@ Window {
         scaleFrom: 0.96
         duration: Theme.normal
         instantExit: true
-        onClosed: root.visible = false
+        onClosed: { root.visible = false; photos.close() }
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
 
         Shadow {
@@ -100,7 +93,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: Theme.radiusOverlay
-            color: Theme.surface
+            color: Theme.panel(root, Theme.surface)
             border.width: 1
             border.color: Theme.stroke
 
@@ -118,7 +111,6 @@ Window {
                         required property int index
                         required property string identifier
                         required property string title
-                        required property int revision
                         readonly property bool current: index === root.selected
 
                         width: root.cardWidth
@@ -150,7 +142,7 @@ Window {
 
                             PreviewImage {
                                 identifier: card.identifier
-                                revision: card.revision
+                                previews: photos
                             }
                         }
                     }

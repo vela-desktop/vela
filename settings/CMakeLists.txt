@@ -75,13 +75,14 @@ set(SETTINGS_QML_FILES
     qml/Main.qml
     qml/SettingsSearch.qml
     qml/NetworkStartup.qml
-    qml/NavigationEntry.qml
     qml/Card.qml
     qml/ActionCard.qml
     qml/ChoiceCard.qml
     qml/ExpandingCard.qml
     qml/IntegerCard.qml
     qml/SwitchCard.qml
+    qml/SwitchRow.qml
+    qml/ChoiceRow.qml
     qml/BrightnessCard.qml
     qml/CardGroup.qml
     qml/LinkCard.qml
@@ -90,11 +91,9 @@ set(SETTINGS_QML_FILES
     qml/TouchLink.qml
     qml/TouchOptions.qml
     qml/TouchOutputChoice.qml
-    qml/Choice.qml
     qml/RadioButton.qml
     qml/LevelBar.qml
     qml/MoreMenu.qml
-    qml/Flyout.qml
     qml/BluetoothDevice.qml
     qml/AddDeviceDialog.qml
     qml/StillVisibleCard.qml
@@ -103,6 +102,7 @@ set(SETTINGS_QML_FILES
     qml/UpdateOptions.qml
     qml/PageHeader.qml
     qml/DesktopPreview.qml
+    qml/AppliedLook.qml
     qml/AccentCard.qml
     qml/PictureTile.qml
     qml/ThemeGallery.qml
@@ -148,6 +148,7 @@ set(SETTINGS_QML_FILES
     qml/pages/KeyboardLayoutsPage.qml
     qml/pages/Graphemes.js
     qml/pages/KeyboardTypingPage.qml
+    qml/ShortcutRecorder.qml
     qml/pages/KeyboardShortcutsPage.qml
     qml/pages/NightLightPage.qml
     qml/pages/AccessibilityPage.qml
@@ -194,8 +195,7 @@ target_link_libraries(vela-settings PRIVATE
     Qt6::Quick
     Qt6::QuickControls2
     Qt6::Svg
-    vela-controls # Theme, Button, TextBox, Style (common/)
-    vela-controlsplugin
+    Vela::Controls
     vela-audio # the sound (common/audio, docs/audio.md)
     vela-bluetooth-client # Bluetooth (common/bluetooth, docs/bluetooth.md)
     vela-bluetooth-uiplugin
@@ -214,7 +214,7 @@ vela_add_translations(vela-settings i18n
 # Vela.Bluetooth and Vela.Updates, with animation effects on and off.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
-    qt_add_executable(vela-settings-test tests/settings_test.cpp)
+    qt_add_executable(vela-settings-test tests/settings_test.cpp ${PROJECT_SOURCE_DIR}/common/tests/look.h)
     target_compile_definitions(vela-settings-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
         FAKE_BLUETOOTH="${PROJECT_SOURCE_DIR}/common/bluetooth/tests/FakeBluetooth.qml"
         FAKE_UPDATES="${PROJECT_SOURCE_DIR}/common/updates/tests/FakeUpdates.qml"

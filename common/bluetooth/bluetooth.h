@@ -144,8 +144,9 @@ private Q_SLOTS:
 
 private:
     // Where a refusal goes: error(); error() but a Failed, which the
-    // device's own entry shows; the log, for what no user asked for.
-    enum class Refusal { Shown, OnDevice, Logged };
+    // device's own entry shows; power feedback for the current adapter;
+    // the log, for what no user asked for.
+    enum class Refusal { Shown, OnDevice, Power, Logged };
 
     QDBusMessage method(const QString& name, const QVariantList& arguments = {}) const;
     // Calls `name`; `done` gets the reply, after the refusal (if any) is
@@ -159,8 +160,8 @@ private:
     void setDevice(const QString& path, const QVariantMap& details);
     void setQuestion(qulonglong id, const QString& device, const QVariantMap& details);
     void dropQuestion();
-    void refused(const QDBusMessage& reply, bool onDevice);
-    void setError(const QString& error);
+    void refused(const QDBusMessage& reply, Refusal source);
+    void setError(const QString& error, Refusal source = Refusal::Shown);
     void endSearch(bool ended);
 
     QDBusConnection m_bus;
@@ -185,6 +186,7 @@ private:
     QString m_search; // the daemon's Search: "", "visible", "shared", "plain"
     bool m_stillVisible = false;
     QString m_error;
+    Refusal m_errorSource = Refusal::Shown;
     Requested m_power;
 };
 

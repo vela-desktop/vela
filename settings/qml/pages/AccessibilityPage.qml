@@ -21,12 +21,12 @@ Page {
 
     CardGroup {
         title: qsTr("Visual effects")
-        SwitchCard {
+        SwitchRow {
             icon: "preferences-desktop-effects"
             title: qsTranslate("SettingsCatalog", "Animation effects")
             description: qsTr("Windows and panels move as they open, close and change. Off, they only fade, briefly")
             checked: Prefs.animationEffects
-            onToggled: Prefs.animationEffects = checked
+            onRequested: value => Prefs.animationEffects = value
         }
         Card {
             icon: "chronometer"
@@ -61,14 +61,14 @@ Page {
 
     CardGroup {
         title: qsTr("Vision")
-        SwitchCard {
+        SwitchRow {
             icon: "zoom-in"
             title: qsTranslate("SettingsCatalog", "Magnifier")
             description: qsTr("Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it")
             checked: Prefs.magnifier
-            onToggled: Prefs.magnifier = checked
+            onRequested: value => Prefs.magnifier = value
         }
-        ChoiceCard {
+        ChoiceRow {
             icon: "zoom-in"
             title: qsTr("Zoom increment")
             description: qsTr("How much each press of Win+Plus zooms in")
@@ -76,38 +76,38 @@ Page {
             currentIndex: Math.max(0, page.steps.indexOf(Prefs.magnifierStep))
             onChosen: index => Prefs.magnifierStep = page.steps[index]
         }
-        SwitchCard {
+        SwitchRow {
             icon: "preferences-desktop-color"
             title: qsTranslate("SettingsCatalog", "Color filters")
             description: qsTr("To see photos and colors better, or to tell colors apart with color blindness")
             checked: Prefs.colorFilter
-            onToggled: Prefs.colorFilter = checked
+            onRequested: value => Prefs.colorFilter = value
         }
-        ChoiceCard {
+        ChoiceRow {
             icon: "color-management"
             title: qsTr("Filter")
             model: page.filters.map(f => f.text)
             currentIndex: Math.max(0, page.filters.findIndex(f => f.value === Prefs.colorFilterKind))
             onChosen: index => Prefs.colorFilterKind = page.filters[index].value
         }
-        SwitchCard {
+        SwitchRow {
             icon: "input-keyboard"
             title: qsTr("Keyboard shortcut for color filters")
             description: qsTr("Win+Ctrl+C turns them on and off")
             checked: Prefs.colorFilterShortcut
-            onToggled: Prefs.colorFilterShortcut = checked
+            onRequested: value => Prefs.colorFilterShortcut = value
         }
     }
 
     CardGroup {
         title: qsTr("Interaction")
         TouchLink { accessibility: true }
-        SwitchCard {
+        SwitchRow {
             icon: "input-keyboard"
             title: qsTranslate("SettingsCatalog", "Sticky keys")
             description: qsTr("Shift, Ctrl, Alt and Win pressed and released apply to the next key: shortcuts are typed one key at a time. Pressed twice, they stay locked")
             checked: Prefs.stickyKeys
-            onToggled: Prefs.stickyKeys = checked
+            onRequested: value => Prefs.stickyKeys = value
         }
     }
 }

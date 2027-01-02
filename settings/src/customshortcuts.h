@@ -68,6 +68,7 @@ public:
     // acting (zwp_keyboard_shortcuts_inhibitor_v1).
     Q_INVOKABLE void startRecording(QWindow* window);
     Q_INVOKABLE void stopRecording();
+    void releaseDisplay();
 
     // A key pressed while recording, as Qt gives it (nativeScanCode is the
     // XKB key code on Wayland; Qt's modifiers). {state: "modifier" (a

@@ -30,7 +30,7 @@ Connections {
         if (!pending || !target) return
         pending = false
         viewport.forceLayout()
-        const path = fileView.tab.renamingPath
+        const path = fileView.chooser ? "" : fileView.tab.renamingPath
         if (path) {
             fileView.ensureVisible(fileView.model.indexOf(path))
             return

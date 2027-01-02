@@ -40,6 +40,18 @@
         <translation>Nenhuma pasta</translation>
     </message>
     <message>
+        <source>Parent folders</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Subfolders of %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Location</source>
+        <translation type="unfinished">Localização</translation>
+    </message>
+    <message>
         <source>Can&apos;t find &quot;%1&quot;. Check the spelling and try again.</source>
         <translation>Não foi possível encontrar &quot;%1&quot;. Verifique a ortografia e tente novamente.</translation>
     </message>
@@ -68,6 +80,10 @@
     <message>
         <source>Copy (Ctrl+C)</source>
         <translation>Copiar (Ctrl+C)</translation>
+    </message>
+    <message>
+        <source>Paste</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Paste (Ctrl+V)</source>
@@ -203,16 +219,12 @@
         <translation>Tamanho</translation>
     </message>
     <message>
-        <source>No items match your search.</source>
-        <translation>Nenhum item corresponde à sua pesquisa.</translation>
+        <source>Sorted descending</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>This folder is empty.</source>
-        <translation>Esta pasta está vazia.</translation>
-    </message>
-    <message>
-        <source>Can&apos;t find this folder.</source>
-        <translation>Não é possível encontrar esta pasta.</translation>
+        <source>Sorted ascending</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
@@ -566,6 +578,29 @@
     </message>
 </context>
 <context>
+    <name>FolderStatus</name>
+    <message>
+        <source>Can&apos;t find this folder.</source>
+        <translation type="unfinished">Não é possível encontrar esta pasta.</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No items match your search.</source>
+        <translation type="unfinished">Nenhum item corresponde à sua pesquisa.</translation>
+    </message>
+    <message>
+        <source>This folder is empty.</source>
+        <translation type="unfinished">Esta pasta está vazia.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>HomePage</name>
     <message>
         <source>&amp;Open</source>
@@ -626,21 +661,6 @@
     <message>
         <source>Files you&apos;ve opened recently will show up here.</source>
         <translation>Os arquivos que você abriu recentemente aparecerão aqui.</translation>
-    </message>
-</context>
-<context>
-    <name>IconView</name>
-    <message>
-        <source>No items match your search.</source>
-        <translation>Nenhum item corresponde à sua pesquisa.</translation>
-    </message>
-    <message>
-        <source>This folder is empty.</source>
-        <translation>Esta pasta está vazia.</translation>
-    </message>
-    <message>
-        <source>Can&apos;t find this folder.</source>
-        <translation>Não é possível encontrar esta pasta.</translation>
     </message>
 </context>
 <context>
@@ -781,6 +801,10 @@
         <translation>Este Computador</translation>
     </message>
     <message>
+        <source>Local Disk</source>
+        <translation type="unfinished">Disco Local</translation>
+    </message>
+    <message>
         <source>Recycle Bin</source>
         <translation>Lixeira</translation>
     </message>
@@ -814,6 +838,129 @@
     <message>
         <source>Mute</source>
         <translation>Silenciar</translation>
+    </message>
+</context>
+<context>
+    <name>PickerOptions</name>
+    <message>
+        <source>Options</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Done</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Files to save</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>PickerPage</name>
+    <message>
+        <source>New folder</source>
+        <translation type="unfinished">Nova pasta</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show hidden files (Ctrl+H)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Details</source>
+        <translation type="unfinished">Detalhes</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>PickerWindow</name>
+    <message>
+        <source>Save</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>%n items selected</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Save %n files here</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Select one or more files</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select a file</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>File type</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Options…</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Allow the app to edit the selection</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Allow editing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished">Cancelar</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation type="unfinished">Nova pasta</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Folder name</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace the existing file?</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A file already exists at %1. Saving here will replace it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation type="unfinished">Substituir</translation>
     </message>
 </context>
 <context>
@@ -1033,6 +1180,10 @@
     <message>
         <source>This PC</source>
         <translation>Este Computador</translation>
+    </message>
+    <message>
+        <source>Ctrl+C</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Permanently delete &quot;%1&quot;?</source>
@@ -1370,6 +1521,49 @@
     <message>
         <source>P&amp;roperties</source>
         <translation>P&amp;ropriedades</translation>
+    </message>
+</context>
+<context>
+    <name>vela::files::Picker</name>
+    <message>
+        <source>This location is not available.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This file is unavailable or hidden by the current filter.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a name without slashes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Could not create the folder. Check the name and permissions.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The selection changed. Choose it again.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This item cannot be opened.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a writable folder and a valid name.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter a file name. Use Ctrl+L for a path.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Select a file to open.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The selection is too large. Choose fewer items.</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

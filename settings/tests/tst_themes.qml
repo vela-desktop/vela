@@ -51,6 +51,7 @@ Item {
         }
 
         function init() {
+            root.forceActiveFocus()
             Prefs.reset()
             root.offers = []
             tryVerify(() => tiles().length === 3)
@@ -71,6 +72,21 @@ Item {
             waitForRendering(gallery)
             mouseClick(tile("Vela Official"))
             compare(root.offers.length, 1)
+        }
+
+        function test_skip_broken_chain_and_do_not_undo_a_later_choice() {
+            Prefs.incomplete = ["glass"]
+            const official = tile("Vela Official")
+            official.forceActiveFocus(Qt.TabFocusReason)
+            verify(!tile("Glass").enabled)
+            keyClick(Qt.Key_Right)
+            verify(tile("Mine").activeFocus)
+            keyClick(Qt.Key_Space)
+            compare(Prefs.visualTheme, "mine")
+            Prefs.incomplete = []
+            Prefs.visualTheme = "glass"
+            root.offers[0].undo()
+            compare(Prefs.visualTheme, "glass")
         }
 
         function test_a_shell_error_does_not_hide_undo_for_a_saved_theme() {

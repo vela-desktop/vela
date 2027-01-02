@@ -34,8 +34,12 @@ Item {
         function open(items, x, y, options) { entries = items }
     }
     TabPage { id: page; anchors.fill: parent; win: win; menus: menu }
+    // Also cross the signal boundary used by the shell and NavPane.
+    signal openRequested(var entries)
+    onOpenRequested: entries => stack.open(entries, 10, 10, { keyboard: true })
     MenuStack { id: stack; anchors.fill: parent }
     SignalSpy { id: asked; target: Ops; signalName: "asked" }
+    SignalSpy { id: favorites; target: Places; signalName: "favoritesRequested" }
 
     TestCase {
         name: "FilesTabMenus"
@@ -55,6 +59,7 @@ Item {
         }
         function cleanup() {
             stack.closeAll(false)
+            Languages.italian(false)
             Places.trash = "trash:"
         }
 
@@ -65,6 +70,42 @@ Item {
         function anotherFileAppears() {
             Ops.arrive(second, false, page.model.expectArrival())
             tryVerify(() => page.model.selectedPaths()[0] === second)
+        }
+
+        function test_open_submenu_switches_language_and_keeps_its_file_data() {
+            return [{ tag: "direct" }, { tag: "viaSignal" }]
+        }
+
+        function test_open_submenu_switches_language_and_keeps_its_file(data) {
+            const entries = page.itemEntries(page.model.selectedPaths())
+            if (data.tag === "direct")
+                stack.open(entries, 10, 10, { keyboard: true })
+            else
+                root.openRequested(entries)
+            const menu = stack.panels[0]
+            const index = menu.visibleEntries.findIndex(e => e.key === "file.openWith")
+            verify(index >= 0)
+            menu.currentIndex = index
+            keyClick(Qt.Key_Right)
+            compare(stack.panels.length, 2)
+            const submenu = stack.panels[1]
+            const parent = findChild(menu, "menuRow:" + index)
+            const item = findChild(submenu, "menuRow:0")
+            compare(parent.Accessible.name, "Open with")
+            compare(item.Accessible.name, "Choose another app")
+            compare(menu.accessKey(menu.visibleEntries[index]), "w")
+            page.model.select(page.model.indexOf(second))
+            verify(Languages.italian(true))
+            compare(parent.Accessible.name, "Apri con")
+            compare(item.Accessible.name, "Scegli un'altra app")
+            compare(menu.accessKey(menu.visibleEntries[index]), "c")
+            compare(submenu.accessKey(submenu.visibleEntries[0]), "s")
+            keyClick(Qt.Key_C)
+            verify(stack.isOpen)
+            keyClick(Qt.Key_S)
+            tryCompare(asked, "count", 1)
+            compare(asked.signalArguments[0][0], "choose")
+            compare(asked.signalArguments[0][1], [first])
         }
 
         function test_undo_never_pops_a_newer_operation_data() {
@@ -123,6 +164,20 @@ Item {
             compare(asked.count, 1)
             compare(asked.signalArguments[0][0], "open")
             compare(asked.signalArguments[0][1], selected)
+        }
+
+        function test_favorites_use_one_request_for_the_original_selection() {
+            page.model.selectRows(Array.from({ length: 100 }, (_, i) => i), false)
+            const selected = page.model.selectedPaths()
+            compare(selected.length, 100)
+            const favorite = page.itemEntries(selected).find(e => e.key === "file.favorite")
+            verify(favorite)
+            favorites.clear()
+            page.model.select(110)
+            favorite.action()
+            compare(favorites.count, 1)
+            compare(favorites.signalArguments[0][0], selected)
+            compare(favorites.signalArguments[0][1], true)
         }
 
         function test_open_keeps_its_file() {

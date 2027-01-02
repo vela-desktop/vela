@@ -116,7 +116,7 @@ Item {
                         running: card.indeterminate && card.visible && Theme.animationEffects
                         from: 0
                         to: 1
-                        duration: Theme.long * 4
+                        duration: Theme.longDuration * 4
                         loops: Animation.Infinite
                     }
                     height: parent.height

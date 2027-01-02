@@ -158,6 +158,13 @@ class QualificationExecution(unittest.TestCase):
         self.assertTrue(all(call["expected_conditions"] == calls[1]["expected_conditions"] for call in calls[1:]))
         self.assertEqual(self.summary()["qualification"]["status"], "passed")
 
+    def test_qualification_rejects_power_change_across_a_reading_gap(self):
+        self.audit.side_effect = [dict(self.audit.return_value, observed_power_sources={"AC": value})
+                                  for value in ("1", None, "0", "1")]
+        self.assertEqual(qualify(None, ["vela"], assume_yes=True, layout=self.layout), 1)
+        self.assertEqual(self.begin.call_count, 3)
+        self.assertIn("Power source changed", self.summary()["error"])
+
     def test_cancelled_pilot_stops_before_other_pilots(self):
         self.begin.side_effect = None
         self.begin.return_value = 130
@@ -167,6 +174,17 @@ class QualificationExecution(unittest.TestCase):
         report = self.summary()
         self.assertEqual(report["stage"], "interrupted")
         self.assertEqual(report["blocks"][0]["status"], "interrupted")
+
+    def test_cancelled_pilot_keeps_unverified_recovery_in_the_summary(self):
+        def interrupt(*args, **kwargs):
+            kwargs["on_recovery_error"]("worker stop timed out")
+            return 130
+        self.begin.side_effect = interrupt
+        self.assertEqual(qualify(None, ["vela"], assume_yes=True, layout=self.layout), 130)
+        self.begin.assert_called_once()
+        block = self.summary()["blocks"][0]
+        self.assertEqual(block["status"], "interrupted")
+        self.assertEqual(block["cleanup_errors"], ["worker stop timed out"])
 
     def test_failed_acceptance_preserves_first_failure_and_stops(self):
         self.audit.return_value = {"status": "failed"}

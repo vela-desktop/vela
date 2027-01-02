@@ -23,6 +23,12 @@
 #include <wayland-client.h>
 
 namespace {
+wl_display* openConnection()
+{
+    return qGuiApp && QGuiApplication::platformName().startsWith(QLatin1String("wayland")) ? wl_display_connect(nullptr)
+                                                                                           : nullptr;
+}
+
 const QStringList transforms { QStringLiteral("normal"), QStringLiteral("90"), QStringLiteral("180"),
     QStringLiteral("270"), QStringLiteral("flipped"), QStringLiteral("flipped-90"),
     QStringLiteral("flipped-180"), QStringLiteral("flipped-270") };
@@ -187,7 +193,7 @@ struct Displays::Client {
             else {
                 // Result callbacks can flush while Wayland is still dispatching.
                 // Release the display only after that dispatch has returned.
-                QTimer::singleShot(0, owner, [this] { disconnect(); });
+                QTimer::singleShot(0, &countdown, [this] { disconnect(); });
             }
         } else write->setEnabled(false);
     }
@@ -246,7 +252,7 @@ struct Displays::Client {
         auto* c = static_cast<Client*>(data);
         if (name == c->managerName || name == c->previewManagerName) {
             // Do not disconnect while dispatch is still using this display.
-            QTimer::singleShot(0, c->owner, [c] { c->disconnect(); });
+            QTimer::singleShot(0, &c->countdown, [c] { c->disconnect(); });
         }
     }
     static void head(void* data, zwlr_output_manager_v1*, zwlr_output_head_v1* proxy)
@@ -334,7 +340,7 @@ struct Displays::Client {
     static void managerFinished(void* data, zwlr_output_manager_v1*)
     {
         auto* c = static_cast<Client*>(data);
-        QTimer::singleShot(0, c->owner, [c] { c->disconnect(); });
+        QTimer::singleShot(0, &c->countdown, [c] { c->disconnect(); });
     }
     static void previewApplied(void* data, vela_output_preview_v1*, uint32_t timeout)
     {
@@ -381,11 +387,35 @@ struct Displays::Client {
 };
 
 Displays::Displays(QObject* parent)
-    : Displays(qGuiApp && QGuiApplication::platformName().startsWith(QLatin1String("wayland"))
-            ? wl_display_connect(nullptr) : nullptr, parent) {}
+    : Displays(openConnection(), parent)
+{
+}
 Displays::Displays(wl_display* connection, QObject* parent)
     : QObject(parent), m_client(std::make_unique<Client>(this, connection)) {}
 Displays::~Displays() = default;
+
+void Displays::reconnect()
+{
+    replaceConnection(openConnection());
+}
+
+void Displays::replaceConnection(wl_display* connection)
+{
+    // Never replay a display preview on a different compositor. Queued
+    // cleanup is tied to the old client's timer and dies with it.
+    const bool unfinished = pending();
+    m_client = std::make_unique<Client>(this, connection);
+    if (!m_client->display) {
+        m_client->disconnect();
+        return;
+    }
+    emit outputsChanged();
+    emit stateChanged();
+    if (unfinished) {
+        emit confirmationFinished();
+    }
+}
+
 bool Displays::available() const { return m_client->available(); }
 bool Displays::pending() const { return m_client->preview || m_client->configuration; }
 bool Displays::confirming() const { return m_client->confirming; }

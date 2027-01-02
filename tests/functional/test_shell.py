@@ -24,7 +24,7 @@ import unittest
 import zlib
 
 import harness
-from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
+from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, SurfaceChanges, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
 
@@ -35,6 +35,12 @@ GRADIENT = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
             '</linearGradient><path fill="url(#g)" d="M0 0H100V100H0Z"/></svg>')
 
 
+def preview_counts(log):
+    """Count terminal events, including reuse of Wayland object IDs."""
+    events = re.findall(r"ext_image_copy_capture_frame_v1[#@]\d+\.(ready|failed)\(", log)
+    return events.count("ready"), events.count("failed")
+
+
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class RealShell(unittest.TestCase):
     """The real Qt desktop on a headless output: its setup, no tests."""
@@ -43,6 +49,7 @@ class RealShell(unittest.TestCase):
     compositor_env = {} # more for the compositor (fake monitors, test_brightness.py)
     shell_env = {} # more for the shell (a stopped clock, test_personalization.py)
     shell_settings = ""
+    change_surfaces = False
 
     def prepare_shell(self):
         pass
@@ -52,7 +59,11 @@ class RealShell(unittest.TestCase):
         self.bus = PrivateBus()
         address = self.bus.start()
         self.addCleanup(self.bus.stop)
-        self.vela = Session(size="1920x1080@100", env={
+        session = Session
+        if self.change_surfaces:
+            self.surfaces = SurfaceChanges(self)
+            session = self.surfaces.session
+        self.vela = session(size="1920x1080@100", env={
             "VELA_SYNC_FILE": os.environ.get("VELA_QT_SYNC_FILE", "0"), "DBUS_SESSION_BUS_ADDRESS": address,
             "VELA_DEBUG_ANIMATION": "1", **self.compositor_env})
         self.vela.start()
@@ -216,6 +227,59 @@ class RealShell(unittest.TestCase):
         self.vela.wait_for(lambda s: not self.mapped(s, namespace), timeout=5, what=f"{namespace} closed")
 
 
+class DesktopMenus(RealShell):
+    def desktops(self):
+        return self.vela.query("workspace new\nworkspace new\nworkspace rename 1 Same\n"
+                               "workspace rename 2 Same\nworkspaces")["ids"]
+
+    def task_view_menu(self, send):
+        send("key", "super+Tab")
+        layer = self.layer(self.vela.wait_for(lambda s: self.mapped(s, "vela-task-view"),
+                                             what="Task View"), "vela-task-view")
+        # Three desktops and New desktop, 208 wide with a gap of 16.
+        send("sleep", "450", "move", layer["x"] + layer["w"] // 2 - 112,
+             layer["y"] + layer["h"] - 110, "sleep", "250", "click", "right")
+        self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-context-menu", what="the desktop menu")
+
+    def test_task_view_close_after_reorder(self):
+        first, _, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "End", "key", "Return")
+            self.vela.wait_for(lambda s: s["workspaces"] == 2, what="the selected desktop closed")
+        self.assertEqual(self.vela.query("workspaces")["ids"], [first, last])
+        self.check_desktop()
+
+    def test_task_view_reorder_while_editing(self):
+        first, selected, last = self.desktops()
+        with self.input_session() as send:
+            self.task_view_menu(send)
+            send("key", "Home", "key", "Return")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == "vela-task-view", what="renaming")
+            send("sleep", "300", "key", "b", "sleep", "150")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda _: self.vela.query("workspaces")["names"][2] == "b", what="name applied to B")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"], [first, last, selected])
+        self.assertEqual(data["names"][1], "Same")
+        self.check_desktop()
+
+    def test_window_menu_move_after_reorder(self):
+        _, selected, _ = self.desktops()
+        window = self.vela.open_window()
+        with self.input_session() as send:
+            send("key", "alt+space", "sleep", "500", "key", "End", "key", "Up", "key", "Up", "key", "Right")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="the window menu")
+            self.vela.command("workspace move 1 2")
+            send("sleep", "300", "key", "Return")
+            self.vela.wait_for(lambda s: s.window(window)["workspace"] != 0, what="window moved")
+        data = self.vela.query("workspaces")
+        self.assertEqual(data["ids"][data["windows"][window]], selected)
+        self.check_desktop()
+
+
 @unittest.skipUnless(shutil.which("wl-paste"), "wl-paste needed to read the selected PNG")
 class ClipboardHistory(RealShell):
     shell_settings = "[clipboard]\nhistory=true\n"
@@ -314,7 +378,8 @@ class CustomShortcuts(RealShell):
         os.makedirs(bin_dir)
         opener = os.path.join(bin_dir, "xdg-open")
         with open(opener, "w") as file:
-            file.write(f'#!/bin/sh\nprintf "%s" "$QSG_RHI_BACKEND/$QT_QUICK_BACKEND" > {self.marks}/backend\n'
+            file.write('#!/bin/sh\nprintf "%s" "$QSG_RHI_BACKEND/$QT_QUICK_BACKEND/'
+                       f'${{QSG_NO_DEPTH_BUFFER-unset}}" > {self.marks}/backend\n'
                        f'printf "%s" "$1" > {self.marks}/opened\n')
         os.chmod(opener, 0o700)
         # The shell requires Vulkan even when launched apps request a different backend.
@@ -366,7 +431,7 @@ class CustomShortcuts(RealShell):
             # shortcut, and nothing runs.
             send("key", "ctrl+alt+2")
             time.sleep(0.5 * TIME_SCALE)
-        self.wait_for_text("backend", "opengl/software", "the launched process kept its Qt settings")
+        self.wait_for_text("backend", "opengl/software/unset", "the launched process kept its Qt settings")
         self.check_desktop()
         self.assertEqual(sorted(os.listdir(self.marks)), ["app", "backend", "command", "opened"])
         self.assertIn("Custom shortcuts: line 5", self.vela.log_text())
@@ -383,6 +448,21 @@ class CustomShortcuts(RealShell):
 
 
 class QtShell(RealShell):
+    def test_task_view_completes_more_previews_than_readback_slots(self):
+        # A burst of unbounded capture requests lost most of these frames.
+        count = 12
+        for n in range(count):
+            self.vela.open_focused(320, 200, title=f"Preview {n}")
+        self.vela.wait_for(lambda s: len(s.windows) == count, what="all preview clients")
+        mark = len(self.vela.log_text())
+        self.vela.input("key", "super+Tab")
+        self.vela.wait_for(lambda s: self.mapped(s, "vela-task-view"), what="Task View")
+        self.vela.wait_for(lambda _: sum(preview_counts(self.vela.log_text()[mark:])) >= count,
+                           timeout=10, read_state=False, what="all thumbnail replies")
+        self.assertEqual(preview_counts(self.vela.log_text()[mark:]), (count, 0))
+        self.vela.input("key", "Escape")
+        self.check_desktop()
+
     def test_snap_assist_closes_when_origin_closes(self):
         self.vela.open_window(401, 301)
         origin = self.vela.open_window(640, 360)
@@ -980,7 +1060,8 @@ class QtShell(RealShell):
         self.vela.command("test-output add 1920x1080")
         state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
         outputs = {o["name"]: o for o in state["outputs"]}
-        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a")):
+        for namespace, key in (("vela-start-menu", "super"), ("vela-quick-settings", "super+a"),
+                               ("vela-task-view", "super+Tab")):
             with self.subTest(panel=namespace):
                 previous = None
                 for name in ("HEADLESS-1", "HEADLESS-1", "HEADLESS-2", "HEADLESS-2", "HEADLESS-1"):

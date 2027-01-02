@@ -189,15 +189,15 @@ Page {
                 : !page.policy.inhibition ? qsTr("Vela can't tell when an app, such as a video, needs the computer awake.")
                 : qsTr("The system doesn't allow suspending without confirmation.")
         }
-        SwitchCard {
+        SwitchRow {
             icon: "system-lock-screen"
             title: qsTr("Lock the screen when it turns off")
             titleLines: 2
             description: qsTr("You'll need your password to get back in")
-            switchName: "lockOnIdle"
+            controlName: "lockOnIdle"
             usable: page.editable
             checked: page.policy["lock-on-idle"] ?? page.prefs.lockOnIdle
-            onToggled: page.editor.setValue("lock-on-idle", checked ? 1 : 0)
+            onRequested: value => page.editor.setValue("lock-on-idle", value ? 1 : 0)
         }
         ChoiceCard {
             visible: page.profiles.length > 1
@@ -214,19 +214,19 @@ Page {
         objectName: "battery"
         visible: page.systemStatus.batteryPresent
         title: qsTr("Battery")
-        SwitchCard {
+        SwitchRow {
             icon: "battery-caution"
             title: qsTr("Battery notifications")
             description: qsTr("Tell me when the battery is low, and when it's about to run out")
-            switchName: "batteryNotify"
+            controlName: "batteryNotify"
             checked: page.prefs.batteryNotify
-            onToggled: page.prefs.batteryNotify = checked
+            onRequested: value => page.prefs.batteryNotify = value
         }
-        ChoiceCard {
+        ChoiceRow {
             icon: "battery-low"
             title: qsTr("Low battery level")
             description: qsTr("The charge at which the low battery notification comes")
-            choiceName: "batteryLowLevel"
+            controlName: "batteryLowLevel"
             usable: page.prefs.batteryNotify
             model: page.prefs.batteryLowLevels.map(level => level + "%")
             currentIndex: page.prefs.batteryLowLevels.indexOf(page.prefs.batteryLowLevel)

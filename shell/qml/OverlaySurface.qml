@@ -10,7 +10,7 @@ Rectangle {
 
     anchors.fill: parent
     radius: !expressive ? Theme.radiusOverlay : osd ? height / 2 : Theme.shapeExtraLarge
-    color: osd ? Theme.surface : Theme.dialog
+    color: osd ? Theme.panel(Window.window, Theme.surface) : Theme.dialog
     border.width: expressive ? 0 : 1
     border.color: Theme.stroke
 }

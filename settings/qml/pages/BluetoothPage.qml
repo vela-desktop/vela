@@ -27,7 +27,7 @@ Page {
         description: qsTr("There's no Bluetooth adapter, or the bluetooth service isn't running.")
     }
 
-    Card {
+    SwitchRow {
         objectName: "power"
         visible: Bluetooth.available || Bluetooth.platformBlocked
         icon: Bluetooth.powered ? "preferences-system-bluetooth" : "preferences-system-bluetooth-inactive"
@@ -37,13 +37,11 @@ Page {
             : Bluetooth.adapter.discoverable ? qsTr("Discoverable as \"%1\"").arg(Bluetooth.adapter.name)
             : qsTr("On")
         minimumHeight: 80
-        trailing: Switch {
-            objectName: "switch"
-            checked: Bluetooth.powered
-            usable: Bluetooth.active
-            Accessible.name: qsTranslate("SettingsCatalog", "Bluetooth")
-            onToggled: Bluetooth.setPowered(checked)
-        }
+        controlName: "switch"
+        checked: Bluetooth.powered
+        usable: Bluetooth.active
+        accessibleName: qsTranslate("SettingsCatalog", "Bluetooth")
+        onRequested: value => Bluetooth.setPowered(value)
     }
 
     StillVisibleCard {}
@@ -92,13 +90,13 @@ Page {
     CardGroup {
         objectName: "deviceSettings"
         title: qsTr("Device settings")
-        SwitchCard {
+        SwitchRow {
             icon: "battery-caution"
             title: qsTr("Low battery notifications")
             description: qsTr("When a mouse, keyboard, headset or another wireless device is running out of battery")
-            switchName: "deviceBatteryNotify"
+            controlName: "deviceBatteryNotify"
             checked: Prefs.deviceBatteryNotify
-            onToggled: Prefs.deviceBatteryNotify = checked
+            onRequested: value => Prefs.deviceBatteryNotify = value
         }
     }
 
@@ -106,14 +104,14 @@ Page {
         objectName: "advanced"
         title: qsTr("Advanced")
         visible: Bluetooth.adapters.length >= 2
-        ChoiceCard {
+        ChoiceRow {
             icon: "preferences-system-bluetooth"
             title: qsTr("Bluetooth adapter")
             description: qsTr("The one this PC uses")
-            model: Bluetooth.adapters.map(a => ({ text: a.name !== "" ? a.name + " (" + a.address + ")" : a.address }))
+            options: Bluetooth.adapters.map(a => ({ key: a.address, text: a.name !== "" ? a.name + " (" + a.address + ")" : a.address }))
             currentIndex: Bluetooth.adapters.findIndex(a => a.inUse)
             usable: Bluetooth.active
-            onChosen: index => Bluetooth.useAdapter(Bluetooth.adapters[index].address)
+            onChosen: (index, key) => Bluetooth.useAdapter(key)
         }
     }
 

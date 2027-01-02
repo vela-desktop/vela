@@ -177,7 +177,7 @@ Item {
                 Image {
                     id: detailsThumb
                     anchors.fill: parent
-                    source: pane.file && pane.info ? "image://filethumb/" + encodeURIComponent(pane.path) + "/"
+                    source: pane.mode === "details" && pane.visible && pane.file ? "image://filethumb/" + encodeURIComponent(pane.path) + "/"
                         + (pane.info.modified ? pane.info.modified.getTime() : 0) : ""
                     sourceSize: Qt.size(256, 256)
                     fillMode: Image.PreserveAspectFit

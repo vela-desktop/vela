@@ -219,7 +219,7 @@ class ReviewEvidence(unittest.TestCase):
         from test_measurements import input_rows,motion_rows
         rows,injections=input_rows()
         raw,motion=motion_rows()
-        control={'input':measurements.input_metrics(rows,injections),
+        control={'input':measurements.input_metrics(rows,injections,profile={'mode':{'refresh_mhz':60000}}),
                  'motion':measurements.motion_metrics(raw,motion,{'mode':{'refresh_mhz':60000}})}
         loaded=copy.deepcopy(control)
         for i,(sample,scope) in enumerate(((control,'input'),(control,'motion'),(loaded,'input'),(loaded,'motion'))):

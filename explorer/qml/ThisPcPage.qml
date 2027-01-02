@@ -118,23 +118,17 @@ Flickable {
                         const stillPresent = () => Places.drives.some(item => mounted
                             ? item.path === d.path && item.device === d.device && item.mounted !== false
                             : item.volume === d.volume && !item.mounted)
-                        const entries = [{ text: qsTr("&Open"), icon: "document-open",
+                        const entries = [{ get text() { return qsTr("&Open") }, icon: "document-open",
                             get enabled() { return stillPresent() },
-                            action: () => {
-                                if (!stillPresent()) return
-                                if (mounted) page.tab.navigate(d.path)
-                                else page.tab.openVolume(d.volume)
-                            } }]
+                            action: () => mounted ? page.tab.navigate(d.path) : page.tab.openVolume(d.volume) }]
                         if (drive.mounted) {
                             entries.push(
-                                { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
+                                { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(d.path) },
                                 { separator: true },
-                                { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
-                            if (d.removable) entries.push({ text: qsTr("E&ject"), icon: "media-eject",
-                                get enabled() { return stillPresent() },
-                                action: () => { if (stillPresent()) Places.eject(d.device) } })
+                                { get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(d.path) })
+                            if (d.removable) entries.push({ get text() { return qsTr("E&ject") }, icon: "media-eject", get enabled() { return stillPresent() }, action: () => Places.eject(d.device) })
                             entries.push({ separator: true },
-                                { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([d.path]) })
+                                { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([d.path]) })
                         }
                         page.tab.menus.open(entries, p.x, p.y)
                     }

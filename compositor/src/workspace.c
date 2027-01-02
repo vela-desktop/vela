@@ -468,6 +468,16 @@ static void finish_switch(struct vela_server *server)
 
 // -------------------------------------------------------------- desktop list --
 
+int vela_workspaces_index(const struct vela_workspaces *ws, uint64_t id)
+{
+    for (int i = 0; i < ws->count; ++i) {
+        if (ws->desktops[i].id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 int vela_workspaces_add(struct vela_server *server)
 {
     struct vela_workspaces *ws = server->workspaces;

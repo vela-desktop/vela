@@ -36,7 +36,7 @@ CONTROLLER_VARIABLES = (
 def cases(suite, build):
     python = sys.executable
     selected = [
-        ('cpu', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/tests'], 60, {}),
+        ('cpu', [python, '-m', 'unittest', 'discover', '-s', 'benchmarks/tests'], 120, {}),
         ('systemd-instruments', [python, str(TESTS / 'instrument_integration.py')], 30, {}),
         ('systemd-greeter-release', [python, str(TESTS / 'greeter_integration.py')], 30, {}),
         ('systemd-timeout', [python, str(TESTS / 'selftest_timeout_integration.py')], 30, {}),

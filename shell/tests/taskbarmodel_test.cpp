@@ -18,6 +18,7 @@
 
 #include "privatehome.h"
 
+#include <QAbstractItemModelTester>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QJsonDocument>
@@ -61,6 +62,9 @@ public:
         zwlr_foreign_toplevel_handle_v1_done();
     }
     void closeNow() { zwlr_foreign_toplevel_handle_v1_closed(); }
+
+    QList<QRect> rects;
+    void setButtonRect(QWindow*, const QRect& rect) override { rects.append(rect); }
 
     void requestActivate() override { requests << QStringLiteral("activate ") + identifier; }
     void requestMinimize() override { requests << QStringLiteral("minimize ") + identifier; }
@@ -267,7 +271,17 @@ private slots:
         windows.open(QStringLiteral("w-a"), QStringLiteral("Alpha"), QStringLiteral("alpha"));
         windows.open(QStringLiteral("w-b"), QStringLiteral("Beta"), QStringLiteral("beta"));
 
+        QAbstractItemModelTester tester(&model);
+        QPersistentModelIndex first(model.index(0));
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy moves(&model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
         model.move(0, 1);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(moves.count(), 1);
+        QCOMPARE(changes.count(), 0);
+        QCOMPARE(first.row(), 1);
+        QCOMPARE(first.data().toString(), QStringLiteral("Mail"));
         QCOMPARE(model.pinnedIds(),
             QStringList({ QStringLiteral("editor.desktop"), QStringLiteral("mail.desktop"),
                 QStringLiteral("missing.desktop") }));
@@ -284,6 +298,87 @@ private slots:
         // The order of the pins comes back with the next shell.
         TaskbarModel next(&apps, &windows);
         QCOMPARE(next.pinnedIds(), model.pinnedIds());
+    }
+
+    void windowRolesTrackChangesInPlace()
+    {
+        AppModel apps;
+        apps.reload();
+        FakeWindows windows;
+        TaskbarModel model(&apps, &windows);
+        windows.open(QStringLiteral("a"), QStringLiteral("One"), QStringLiteral("editor"));
+        auto* second = windows.open(QString(), QStringLiteral("Two"), QStringLiteral("editor"));
+        windows.open(QStringLiteral("c"), QStringLiteral("Player"), QStringLiteral("player"));
+        QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
+        second->describe(QStringLiteral("New document"), QStringLiteral("editor"), { activated });
+        QCOMPARE(changes.count(), 1);
+        QCOMPARE(changes.first().at(0).toModelIndex(), model.index(0));
+        QCOMPARE(changes.first().at(1).toModelIndex(), model.index(0));
+        QCOMPARE(changes.takeFirst().at(2).value<QList<int>>(), QList<int> { TaskbarModel::WindowActiveRole });
+        second->identifier = QStringLiteral("b");
+        emit windows.windowsChanged();
+        QCOMPARE(changes.count(), 1);
+        QCOMPARE(changes.takeFirst().at(2).value<QList<int>>(),
+            QList<int>(
+                { TaskbarModel::IconWindowIdsRole, TaskbarModel::WindowIdsRole, TaskbarModel::ActiveWindowIdRole }));
+        QCOMPARE(role(model, 0, TaskbarModel::IconWindowIdsRole).toStringList(),
+            QStringList({ QStringLiteral("b"), QStringLiteral("a") }));
+        emit windows.windowsChanged();
+        QCOMPARE(changes.count(), 0);
+    }
+
+    void geometryIsBatchedPerPanel()
+    {
+        AppModel apps;
+        apps.reload();
+        FakeWindows windows;
+        TaskbarModel source(&apps, &windows);
+        Config config;
+        Workspaces workspaces;
+        LauncherEntry badges;
+        TaskbarModel model(&source, &config, &workspaces, &badges, QStringLiteral("DP-1"), nullptr);
+        QList<FakeWindow*> all;
+        for (int i = 0; i < 100; ++i) {
+            const QString id = QStringLiteral("geometry-%1").arg(i);
+            all.append(windows.open(id, id, id));
+        }
+        QCOMPARE(model.rowCount(), all.size());
+        QWindow panel;
+        const auto flush = [&] { QCoreApplication::sendPostedEvents(&model, QEvent::MetaCall); };
+        for (int i = 0; i < all.size(); ++i) {
+            model.setButtonGeometry(i, &panel, QRect(i, 0, 20, 20));
+        }
+        flush();
+        for (int i = 0; i < all.size(); ++i) {
+            QCOMPARE(all[i]->rects.size(), 1);
+            all[i]->rects.clear();
+            model.setButtonGeometry(i, &panel, QRect(i, 8, 20, 20));
+            model.setButtonGeometry(i, &panel, QRect(i, 9, 20, 20));
+        }
+        flush();
+        for (int i = 0; i < all.size(); ++i) {
+            QCOMPARE(all[i]->rects, QList<QRect> { QRect(i, 9, 20, 20) });
+        }
+        model.setButtonGeometry(0, &panel, QRect(0, 9, 20, 20));
+        model.setButtonGeometry(1, &panel, QRect(1, 10, 20, 20));
+        flush();
+        QCOMPARE(all[0]->rects.size(), 1);
+        QCOMPARE(all[1]->rects.size(), 2);
+
+        // A newly grouped window inherits the rectangle without a layout
+        // change. Filtering it out clears only its destination on this panel.
+        auto* extra = windows.open(QStringLiteral("extra"), QStringLiteral("Extra"), all[0]->appId);
+        flush();
+        QCOMPARE(extra->rects, QList<QRect> { QRect(0, 9, 20, 20) });
+        workspaces.update(R"({"current":0,"names":["1","2"],"windows":{"extra":1}})");
+        flush();
+        QCOMPARE(extra->rects.last(), QRect());
+        QCOMPARE(all[0]->rects.last(), QRect(0, 9, 20, 20));
+        model.setButtonGeometry(0, &panel, QRect(10, 11, 20, 20));
+        all[0]->closeNow();
+        flush();
+        QCOMPARE(all[0]->rects.last(), QRect(0, 9, 20, 20));
+        QCOMPARE(all[1]->rects.last(), QRect(1, 10, 20, 20));
     }
 
     // Unknown apps still group by the exact app_id. It is not a trusted
@@ -395,6 +490,70 @@ private slots:
         QCOMPARE(requests, QStringList({ QStringLiteral("activate w-old"), QStringLiteral("activate w-new") }));
     }
 
+    void workspaceSnapshotsNotifyOnlyOnChange()
+    {
+        Workspaces workspaces;
+        QSignalSpy changes(&workspaces, &Workspaces::changed);
+        workspaces.update(R"({"names":["One","Two"],"windows":{"a":0,"b":1},"attention":["a","b"]})");
+        QCOMPARE(changes.count(), 1);
+        // The compositor can enumerate the same windows in a different order.
+        workspaces.update(R"({"windows":{"b":1,"a":0}, "names":["One","Two"],"attention":["b","a"]})");
+        workspaces.update("invalid");
+        QCOMPARE(changes.count(), 1);
+        QVERIFY(workspaces.needsAttention("a"));
+
+        QVariantMap state { { "names", workspaces.names() }, { "windows", workspaces.windows() } };
+        auto update = [&] { workspaces.update(QJsonDocument::fromVariant(state).toJson()); };
+        update(); // attention cleared
+        QCOMPARE(changes.count(), 2);
+        QVERIFY(!workspaces.needsAttention("a"));
+        state.insert("outputs", QVariantMap { { "a", "DP-1" } });
+        update();
+        QCOMPARE(changes.count(), 3);
+        QCOMPARE(workspaces.outputOf("a"), QString("DP-1"));
+        state.insert("snapGroups", QVariantList { QVariantMap { { "output", "DP-1" } } });
+        update();
+        update();
+        QCOMPARE(changes.count(), 4);
+        QCOMPARE(workspaces.snapGroups().size(), 1);
+    }
+
+    void desktopKeysSurviveReorder()
+    {
+        Workspaces desktops;
+        commands.clear();
+        desktops.update(R"({"names":["A","Same","Same"],"ids":[1,9007199254740993,3]})");
+        const QString key = desktops.keys().value(1);
+        QCOMPARE(key, QStringLiteral("9007199254740993"));
+        desktops.update(R"({"names":["Same","Same"],"ids":[3,9007199254740993],"windows":{"w":0}})");
+        desktops.switchTo(key);
+        desktops.rename(key, QStringLiteral("Work"));
+        desktops.move(key, -1);
+        desktops.moveWindow(QStringLiteral("w"), key);
+        desktops.remove(key);
+        QCOMPARE(commands,
+            QByteArrayList({ "workspace switch @9007199254740993", "workspace rename @9007199254740993 Work",
+                "workspace move @9007199254740993 left", "window w move-to @9007199254740993",
+                "workspace close @9007199254740993" }));
+        commands.clear();
+        // Only the second key changes. Notify once, even on a repeated snapshot.
+        QSignalSpy changes(&desktops, &Workspaces::changed);
+        const QByteArray replaced = R"({"names":["Same","Same"],"ids":[3,4],"windows":{"w":0}})";
+        desktops.update(replaced);
+        desktops.update(replaced);
+        QCOMPARE(changes.count(), 1);
+        desktops.remove(key);
+        desktops.moveWindow(QStringLiteral("w"), key);
+        desktops.rename(key, "Wrong");
+        desktops.move(key, 1);
+        desktops.switchTo(key);
+        desktops.update(R"({"names":["Same","Same"],"ids":[3,3]})");
+        desktops.remove("3");
+        desktops.update(R"({"names":["Same","Same"]})");
+        desktops.remove("0");
+        QVERIFY(commands.isEmpty());
+    }
+
     // One taskbar per display: its desktop's and display's windows, the
     // badges and the attention its settings let through.
     void perDisplayTaskbar()
@@ -451,12 +610,25 @@ private slots:
             const auto bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, name);
             QVERIFY(bus.isConnected());
             QSignalSpy changes(&badges, &LauncherEntry::changed);
+            QSignalSpy rows(&model, &QAbstractItemModel::dataChanged);
+            QSignalSpy rebuilds(&model, &TaskbarModel::itemsChanged);
             publishBadge(bus, QStringLiteral("mail.desktop"),
                 { { "count", QVariant::fromValue<qlonglong>(120) }, { "progress", 0.5 },
                     { "progress-visible", true } });
+            QTRY_COMPARE(changes.count(), 1);
+            QCOMPARE(rows.count(), 1);
+            QCOMPARE(rows.first().at(0).toModelIndex(), model.index(0));
+            QCOMPARE(rows.first().at(1).toModelIndex(), model.index(0));
+            QCOMPARE(rows.first().at(2).value<QList<int>>(),
+                QList<int>({ TaskbarModel::BadgeCountRole, TaskbarModel::ProgressRole }));
+            publishBadge(bus, QStringLiteral("mail.desktop"), { { "count", QVariant::fromValue<qlonglong>(130) } });
+            QTRY_COMPARE(changes.count(), 2);
+            QCOMPARE(rows.count(), 1); // still "99+"
+            QCOMPARE(rebuilds.count(), 0);
             publishBadge(bus, QStringLiteral("editor.desktop"),
                 { { "count", QVariant::fromValue<qlonglong>(7) }, { "urgent", true } });
-            QTRY_COMPARE(changes.count(), 2);
+            QTRY_COMPARE(changes.count(), 3);
+            QCOMPARE(rebuilds.count(), 1); // urgency can change membership
         }
         QCOMPARE(role(model, 0, TaskbarModel::BadgeCountRole).toString(), QStringLiteral("99+"));
         QCOMPARE(role(model, 0, TaskbarModel::ProgressRole).toDouble(), 0.5);

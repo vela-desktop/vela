@@ -1,105 +1,241 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// Command bar: New; Cut, Copy, Paste, Rename, Share, Delete; Sort, View and
-// overflow actions. In the Recycle Bin: Empty Recycle Bin and Restore.
+// The same buttons determine both placements. Measure their real labels
+// after a language, theme or font change, including the group dividers.
 Item {
     id: bar
-    property var tab
+    objectName: "fileCommands"
+    required property var tab
     height: 48
 
     readonly property bool hasSelection: tab.model && tab.model.selectionCount > 0
     readonly property bool writable: tab.isFolder && !tab.isTrash
+    readonly property var commands: tab.isTrash
+        ? [empty, restore, sort, view] : [add, cut, copy, paste, rename, share, remove, sort, view]
+    property var displaced: null
+
+    CommandLayout {
+        id: layout
+        availableWidth: details.x - row.x - 8
+        commandIds: bar.commands.map(b => b.commandId)
+        widths: bar.commands.map(b => b.implicitWidth + b.before)
+        alwaysOverflow: true
+        overflowWidth: more.implicitWidth + 13
+        onShownChanged: bar.relocate()
+    }
+
+    function relocate() {
+        if (!visible || !tab.currentView || tab.win.inputBlocked)
+            return
+        const current = commands.find(b => b.activeFocus || b.focus)
+        if (current && !layout.direct(current.commandId)) {
+            displaced = current
+            more.forceActiveFocus(Qt.TabFocusReason)
+        } else if (more.activeFocus && displaced && layout.direct(displaced.commandId)) {
+            const target = displaced
+            displaced = null
+            if (target.enabled)
+                target.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
 
     function openMenu(entries, item) {
         const p = item.mapToItem(null, 0, item.height)
-        tab.menus.open(entries, p.x, p.y + 2)
+        tab.menus.open(entries, p.x, p.y + 2, {
+            keyboard: item.visualFocus, initialCommand: item === more ? displaced?.commandId : ""
+        })
+    }
+
+    // Capture paths before dismissal. The action may run after a new
+    // selection, navigation or a tab change. The visibility preferences
+    // for a file's context menu do not remove toolbar commands.
+    function overflowEntries() {
+        const paths = tab.model?.selectedPaths() ?? []
+        const entries = commands.slice(layout.shown).map(b => b.entry(paths))
+        if (entries.length)
+            entries.push({ separator: true })
+        return entries.concat(tab.moreEntries())
+    }
+
+    component FileButton: ToolButton {
+        id: button
+        required property string commandId
+        property int before: 2
+        property string label: text
+        property var capture
+        property var submenu
+        menu: !!submenu
+        visible: layout.direct(commandId)
+        objectName: "command:" + commandId
+
+        function entry(paths) {
+            if (button === copy)
+                return bar.tab.copyEntry(paths)
+            const ready = enabled
+            const invoke = ready ? capture?.(paths) : null
+            return {
+                commandId: commandId,
+                get text() { return button?.label ?? "" },
+                get icon() { return button?.icon.name ?? "" },
+                get enabled() { return !!button && ready },
+                children: ready ? submenu?.() : undefined,
+                action: invoke
+            }
+        }
+        onClicked: {
+            if (submenu)
+                bar.openMenu(submenu(), button)
+            else if (capture)
+                capture(bar.tab.model?.selectedPaths() ?? [])()
+        }
+    }
+
+    component GroupBreak: Item {
+        width: 9
+        height: 24
+        anchors.verticalCenter: parent.verticalCenter
+        Rectangle { anchors.centerIn: parent; width: 1; height: parent.height; color: Theme.divider }
     }
 
     Row {
+        id: row
         x: 12
         anchors.verticalCenter: parent.verticalCenter
         spacing: 2
-
-        ToolButton {
-            id: newButton
-            visible: !bar.tab.isTrash
+        FileButton {
+            id: add
+            commandId: "file.new"
+            before: 0
             icon.name: "list-add"
             text: qsTr("New")
-            menu: true
             usable: bar.writable
-            onClicked: bar.openMenu(bar.tab.newEntries(), newButton)
+            submenu: () => bar.tab.newEntries()
         }
-        Rectangle { visible: !bar.tab.isTrash; width: 1; height: 24; anchors.verticalCenter: parent.verticalCenter; color: Theme.divider }
-        Item { visible: !bar.tab.isTrash; width: 4; height: 1 }
-
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-cut"; tooltip: qsTr("Cut (Ctrl+X)"); usable: bar.hasSelection && bar.writable; onClicked: bar.tab.cutSelection() }
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-copy"; tooltip: qsTr("Copy (Ctrl+C)"); usable: bar.hasSelection; onClicked: bar.tab.copySelection() }
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-paste"; tooltip: qsTr("Paste (Ctrl+V)"); usable: Ops.canPaste && bar.writable; onClicked: bar.tab.paste() }
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-rename"; tooltip: qsTr("Rename (F2)"); usable: bar.tab.model && bar.tab.model.selectionCount === 1 && bar.writable; onClicked: bar.tab.renameSelection() }
-        ToolButton {
-            visible: !bar.tab.isTrash
-            icon.name: "document-share"
-            tooltip: qsTr("Share")
-            usable: bar.hasSelection
-            onClicked: {
-                const m = bar.tab.model
-                const files = m.selectedPaths().filter(p => !m.isDirAt(m.indexOf(p)))
-                if (files.length > 0) Ops.share(files)
+        GroupBreak { visible: cut.visible }
+        FileButton {
+            id: cut
+            commandId: "file.cut"
+            before: 13
+            icon.name: "edit-cut"
+            label: qsTranslate("TabPage", "Cut")
+            tooltip: qsTr("Cut (Ctrl+X)")
+            usable: bar.hasSelection && bar.writable
+            capture: paths => () => Ops.cut(paths)
+        }
+        FileButton {
+            id: copy
+            commandId: bar.tab.copyAction.commandId
+            action: bar.tab.copyAction
+            text: ""
+            tooltip: bar.tab.copyAction.tooltip
+        }
+        FileButton {
+            id: paste
+            commandId: "file.paste"
+            icon.name: "edit-paste"
+            label: qsTr("Paste")
+            tooltip: qsTr("Paste (Ctrl+V)")
+            usable: Ops.canPaste && bar.writable
+            capture: () => bar.tab.atDestination((dir, request, id) => Ops.paste(dir, request, id), true)
+        }
+        FileButton {
+            id: rename
+            commandId: "file.rename"
+            icon.name: "edit-rename"
+            label: qsTranslate("TabPage", "Rename")
+            tooltip: qsTr("Rename (F2)")
+            usable: bar.tab.model && bar.tab.model.selectionCount === 1 && bar.writable
+            capture: paths => {
+                const key = bar.tab.model.listedKey(paths[0])
+                return () => {
+                    if (key && bar.tab.currentView && bar.tab.model?.selectedPaths()[0] === paths[0])
+                        bar.tab.beginRename(paths[0], key)
+                }
             }
         }
-        ToolButton { visible: !bar.tab.isTrash; icon.name: "edit-delete"; tooltip: qsTr("Delete (Del)"); usable: bar.hasSelection && bar.writable; onClicked: bar.tab.deleteSelection(false) }
-
-        // In the Recycle Bin.
-        ToolButton { visible: bar.tab.isTrash; icon.name: "trash-empty"; text: qsTr("Empty Recycle Bin"); usable: bar.tab.model && bar.tab.model.count > 0; onClicked: bar.tab.askEmptyTrash() }
-        ToolButton {
-            visible: bar.tab.isTrash
+        FileButton {
+            id: share
+            commandId: "file.share"
+            icon.name: "document-share"
+            label: tooltip
+            tooltip: qsTr("Share")
+            usable: bar.hasSelection
+            capture: paths => {
+                const files = bar.tab.model.splitPaths(paths).files
+                return () => { if (files.length) Ops.share(files) }
+            }
+        }
+        FileButton {
+            id: remove
+            commandId: "file.delete"
+            icon.name: "edit-delete"
+            label: qsTranslate("TabPage", "Delete")
+            tooltip: qsTr("Delete (Del)")
+            usable: bar.hasSelection && bar.writable
+            capture: paths => {
+                const target = bar.tab.model.deletionPlan(paths)
+                return () => Ops.trash(paths, target)
+            }
+        }
+        FileButton {
+            id: empty
+            commandId: "trash.empty"
+            before: 0
+            icon.name: "trash-empty"
+            text: qsTr("Empty Recycle Bin")
+            usable: bar.tab.model && bar.tab.model.count > 0
+            capture: () => () => { if (bar.tab.currentView && bar.tab.isTrash) bar.tab.askEmptyTrash() }
+        }
+        FileButton {
+            id: restore
+            commandId: "trash.restore"
             icon.name: "edit-undo"
             text: qsTr("Restore the selected items")
             usable: bar.hasSelection
-            onClicked: {
-                const paths = bar.tab.model.selectedPaths()
-                Ops.restoreFromTrash(paths, bar.tab.model.deletionPlan(paths))
+            capture: paths => {
+                const target = bar.tab.model.deletionPlan(paths)
+                return () => Ops.restoreFromTrash(paths, target)
             }
         }
-
-        Item { width: 4; height: 1 }
-        Rectangle { width: 1; height: 24; anchors.verticalCenter: parent.verticalCenter; color: Theme.divider }
-        Item { width: 4; height: 1 }
-
-        ToolButton {
-            id: sortButton
+        GroupBreak { visible: sort.visible }
+        FileButton {
+            id: sort
+            commandId: "file.sort"
+            before: 13
             icon.name: "view-sort"
             text: qsTr("Sort")
-            menu: true
             usable: bar.tab.isFolder
-            onClicked: bar.openMenu(bar.tab.sortEntries(), sortButton)
+            submenu: () => bar.tab.sortEntries()
         }
-        ToolButton {
-            id: viewButton
+        FileButton {
+            id: view
+            commandId: "file.view"
             icon.name: "view-list-icons"
             text: qsTr("View")
-            menu: true
             usable: bar.tab.isFolder
-            onClicked: bar.openMenu(bar.tab.viewEntries(), viewButton)
+            submenu: () => bar.tab.viewEntries()
         }
-        Item { width: 4; height: 1 }
-        Rectangle { width: 1; height: 24; anchors.verticalCenter: parent.verticalCenter; color: Theme.divider }
-        Item { width: 4; height: 1 }
+        GroupBreak { visible: layout.shown > 0 }
         ToolButton {
-            id: moreButton
+            id: more
+            objectName: "command:more"
             icon.name: "view-more-horizontal-symbolic"
             tooltip: qsTr("See more")
             usable: bar.tab.isFolder
-            onClicked: bar.openMenu(bar.tab.moreEntries(), moreButton)
+            onActiveFocusChanged: if (!activeFocus && !bar.tab.menus?.isOpen) bar.displaced = null
+            onClicked: bar.openMenu(bar.overflowEntries(), more)
         }
     }
 
-    // Details pane toggle on the right.
     ToolButton {
+        id: details
+        objectName: "command:details"
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         icon.name: "help-about"
         text: qsTr("Details")

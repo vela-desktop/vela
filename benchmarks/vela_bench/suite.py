@@ -113,16 +113,18 @@ def expand(plan):
 
 
 def archive_methods(expected, recorded):
-    """Permit complete older P3 and P4 matrices only when reopening evidence.
+    """Permit complete older P2, P3 and P4 matrices only when reopening evidence.
 
     Never take a measurement specification or an action list from the
     archive. Each track must use one method across all targets and blocks.
     """
-    from .desktop import SPEC_V4, SPEC_V5, SPEC_V6
-    from .platform_workloads import SPEC_V7, SPEC_V8, SPEC_V9
+    from .desktop import SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7 as desktop_v7
+    from .measurements import SPEC_V4 as client_v4
+    from .platform_workloads import SPEC_V7, SPEC_V8, SPEC_V9, SPEC_V10
     if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
         raise BenchError("Invalid archived measurement schedule")
-    for track, methods in (("desktop", (SPEC_V4, SPEC_V5, SPEC_V6)), ("platform", (SPEC_V7, SPEC_V8, SPEC_V9))):
+    for track, methods in (("client", (client_v4,)), ("desktop", (SPEC_V4, SPEC_V5, SPEC_V6, desktop_v7)),
+                           ("platform", (SPEC_V7, SPEC_V8, SPEC_V9, SPEC_V10))):
         for spec in methods:
             if any(b.get("workload") == spec["version"] for b in recorded):
                 expected = [dict(b, workload=spec["version"], measurement_spec=spec)
@@ -153,8 +155,8 @@ def verify_schedule(plan):
     # Before P4 v10 even a resource-only plan listed calibration in its
     # estimate. Preserve that exact fingerprint when reopening old suites.
     if phases == ["overhead"]:
-        from .platform_workloads import VERSION as platform_version
-        if expected["blocks"][0]["workload"] != platform_version:
+        from .platform_workloads import ACTIVE_VERSIONS
+        if expected["blocks"][0]["workload"] not in ACTIVE_VERSIONS:
             expected["estimate"]["includes"].insert(2, "calibration")
     expected.pop("fingerprint")
     expected["fingerprint"] = fingerprint(expected)
@@ -319,12 +321,19 @@ def summarize(plan, blocks, *, finalized=True):
             common_load = False
     common_app = consistent_application(application_identities(plan, valid))
     environment = plan["context"].get("environment", {})
-    packages_observed = runtime_packages_observed(environment)
+    from . import desktop, measurements, platform_workloads
+    current = (desktop.VERSION, measurements.VERSION, platform_workloads.VERSION)
+    historical = all(b["workload"] not in current for b in plan["blocks"])
+    packages_observed = runtime_packages_observed(environment, historical=historical)
     gaps = []
     series = statistics_by_block(valid, gaps=gaps)
     paired = (finalized and common_load and common_app and packages_observed and complete
               and len(plan["execution"]["targets"]) == 2 and not plan.get("vela_sync_test", False))
-    comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"]) if paired else ([], [])
+    # The original totals are part of the saved summary of older archives.
+    # Views and new comparisons always use rates for variable idle windows.
+    legacy = any(b["workload"] in platform_workloads.SESSION_VERSIONS[:-1] for b in valid)
+    comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"],
+                                     legacy_idle_totals=legacy) if paired else ([], [])
     if not common_app:
         omitted.append({"phase": "overhead", "track": "platform", "scenario": "local-application",
                         "reason": APPLICATION_MISMATCH})

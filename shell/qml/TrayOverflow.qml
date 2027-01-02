@@ -18,26 +18,44 @@ Window {
 
     readonly property var info: Menus.trayOverflow
     readonly property var entries: info && info.bar ? info.bar.hiddenTrayIcons : []
-    property int selected: 0
+    readonly property var drawerModel: Tray.createProjection(root)
+    // Closing the drawer can remove the grabbed delegate before it reports
+    // cancellation. Keep its original bar until the drag ends.
+    property var dragOwner: null
+    function cancelDrag() {
+        if (dragOwner) dragOwner.trayDragCanceled()
+        dragOwner = null
+    }
+    // A row can move when another item goes away or asks for attention.
+    // The tray assigns a unique item number for the life of each icon.
+    property int selectedItem: -1
+    readonly property int selected: entries.findIndex(entry => entry.item === selectedItem)
     property int left: 0 // its start along the bar, on the output
     // The rows that fit on the screen beside the taskbar; the others scroll.
     readonly property int gridRoom: Math.max(36, Screen.height - (bar.vertical ? 0 : bar.thickness) - shadow.reach - 24)
-    onSelectedChanged: {
+    function revealSelection() {
+        if (selected < 0 || !visible) return
         const top = Math.floor(selected / grid.columns) * 36
         if (top < viewport.contentY) viewport.contentY = top
         else if (top + 36 > viewport.contentY + viewport.height) viewport.contentY = top + 36 - viewport.height
     }
+    onSelectedChanged: Qt.callLater(root.revealSelection)
+
+    function closeEmpty() {
+        if (info && entries.length === 0) Menus.trayOverflow = null
+    }
     onEntriesChanged: {
+        if (drawerModel) drawerModel.setEntries(entries.map(item => Tray.entryAt(item.row)))
         // Empty, it closes: later, not while `entries` itself is changing.
-        if (entries.length === 0 && info) Qt.callLater(() => { if (root.entries.length === 0) Menus.trayOverflow = null })
-        selected = Math.max(0, Math.min(selected, entries.length - 1))
+        if (entries.length === 0 && info) Qt.callLater(root.closeEmpty)
     }
     onInfoChanged: {
+        if (dragOwner && dragOwner !== info?.bar) cancelDrag()
         if (!info) {
             motion.close()
             return
         }
-        selected = 0
+        selectedItem = entries[0]?.item ?? -1
         Shell.placeOnScreen(root, info.screen)
         Qt.callLater(root.place)
     }
@@ -62,10 +80,16 @@ Window {
         return bar.vertical ? o.y + p.y : o.x + p.x
     }
     function place() {
-        if (!info || entries.length === 0) return
+        if (!info) return
+        if (entries.length === 0) {
+            closeEmpty()
+            return
+        }
+        if (selected < 0) selectedItem = entries[0].item
         left = Menus.placeBesideBar(root, info.center, root.screen)
         visible = true
         panel.forceActiveFocus()
+        revealSelection()
         motion.open()
     }
     // More icons hidden while it is open: it grows along a vertical bar, and
@@ -94,7 +118,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: Theme.radiusOverlay
-            color: Theme.surface
+            color: Theme.panel(root, Theme.surface)
             border.width: 1
             border.color: Theme.stroke
 
@@ -102,21 +126,21 @@ Window {
                 let next = root.selected
                 if (event.key === Qt.Key_Escape) {
                     Menus.trayOverflow = null
-                } else if (event.key === Qt.Key_Left) {
-                    next -= 1
-                } else if (event.key === Qt.Key_Right) {
-                    next += 1
-                } else if (event.key === Qt.Key_Up) {
-                    next -= 4
-                } else if (event.key === Qt.Key_Down) {
-                    next += 4
                 } else if (event.key === Qt.Key_Enter || event.key === Qt.Key_Return) {
-                    const icon = icons.itemAt(root.selected)
-                    if (icon) icon.invoked(Qt.LeftButton)
+                    const icon = next >= 0 ? icons.itemAt(next) as TrayIcon : null
+                    if (icon && !event.isAutoRepeat && icon.entry.item === root.selectedItem)
+                        icon.invoked(Qt.LeftButton)
                 } else {
-                    return
+                    if (event.key === Qt.Key_Home) next = 0
+                    else if (event.key === Qt.Key_End) next = root.entries.length - 1
+                    else if (event.key === Qt.Key_Left) next -= 1
+                    else if (event.key === Qt.Key_Right) next += 1
+                    else if (event.key === Qt.Key_Up) next -= grid.columns
+                    else if (event.key === Qt.Key_Down) next += grid.columns
+                    else return
+                    const index = Math.max(0, Math.min(next, root.entries.length - 1))
+                    root.selectedItem = root.entries[index]?.item ?? -1
                 }
-                root.selected = Math.max(0, Math.min(next, root.entries.length - 1))
                 event.accepted = true
             }
 
@@ -137,14 +161,12 @@ Window {
                     columns: 4
                     Repeater {
                         id: icons
-                        model: root.entries
+                        model: root.drawerModel
                         delegate: TrayIcon {
                             id: icon
                             inFlickable: viewport.interactive
                             required property int index
-                            required property var modelData
                             objectName: "trayOverflowIcon-" + index
-                            entry: modelData
                             centerOnScreen: () => root.centerOnScreen(icon)
                             // Past the drawer: at the bar it would cover the
                             // icons nearest to it.
@@ -155,16 +177,21 @@ Window {
                             // Out onto the taskbar (docs/taskbar.md §8.2).
                             draggable: entry.key !== ""
                             onDragMoved: p => {
+                                if (!root.info?.bar) return
                                 const q = root.toBar(p)
-                                root.info.bar.trayDragMoved(entry.key, q.x, q.y, true)
+                                root.dragOwner = root.info.bar
+                                root.dragOwner.trayDragMoved(entry.key, q.x, q.y, true)
                             }
                             onDropped: p => {
+                                if (!root.dragOwner || root.dragOwner !== root.info?.bar) return
                                 const q = root.toBar(p)
+                                root.dragOwner = null
                                 root.info.bar.trayDropped(entry.key, q.x, q.y, true)
                             }
-                            onDragCanceled: root.info.bar.trayDragCanceled()
+                            onDragCanceled: root.cancelDrag()
                             onInvoked: button => {
-                                root.selected = index
+                                if (!root.info?.bar || root.entries[index]?.item !== entry.item) return
+                                root.selectedItem = entry.item
                                 const anchor = root.centerOnScreen(icon)
                                 if (button === Qt.RightButton) {
                                     Tray.requestMenu(entry.row, anchor, true)

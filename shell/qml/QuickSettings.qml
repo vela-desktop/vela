@@ -72,6 +72,7 @@ Window {
         if (!motion.opened) {
             return
         }
+        wifiDraft.select("")
         Menus.quickSettingsOpen = false
         motion.close(!visible)
     }
@@ -103,11 +104,6 @@ Window {
         pageSlideIn.from = (name === "" ? -24 : 24) * Theme.motion
         page = name
         pageIn.restart()
-        if (name === "wifi") {
-            wifiPage.expanded = ""
-            wifiPage.password = ""
-            Network.scan() // cached networks appear immediately, rescan in background
-        }
         if (name === "bluetooth") {
             devicesView.expanded = ""
             Bluetooth.clearError()
@@ -355,7 +351,7 @@ Window {
                 x: 6
                 anchors.verticalCenter: parent.verticalCenter
                 name: "view-media-equalizer" // as Settings' Volume mixer page
-                size: 20
+                size: Theme.iconMedium
             }
             Chevron {
                 x: Styles.quickSettings.flatFooter ? 34 : (parent.width - width) / 2
@@ -537,7 +533,7 @@ Window {
             id: panel
             anchors.fill: parent
             radius: Styles.quickSettings.radius
-            color: Styles.quickSettings.surface
+            color: Theme.panel(root, Styles.quickSettings.surface)
             focus: true
             clip: true
             Keys.onEscapePressed: {
@@ -674,9 +670,17 @@ Window {
                     y: 16
                     width: parent.width - 32
                     spacing: 8
-                    property string expanded: "" // the open network
+                    WifiDraft {
+                        id: wifiDraft
+                        networks: Network.wifiNetworks
+                        retry: Network.passwordRequiredSsid
+                        available: root.visible && root.page === "wifi" && Status.wifiEnabled
+                    }
                     property string connecting: "" // the network being connected to
-                    property string password: ""
+                    // The switch reflects the request immediately. Scan only once
+                    // NetworkManager has actually enabled the radio.
+                    readonly property bool scanReady: root.visible && visible && Status.wifiRadioEnabled
+                    onScanReadyChanged: if (scanReady) Network.scan()
                     // Its height once the networks have finished opening or
                     // closing: the panel goes there at once, not frame by frame.
                     readonly property real finalHeight: height
@@ -684,11 +688,11 @@ Window {
 
                     PageHeader {
                         title: qsTranslate("SettingsCatalog", "Wi-Fi")
-                        Switch {
+                        PreferenceSwitch {
                             showLabel: false
-                            checked: Status.wifiEnabled
+                            value: Status.wifiEnabled
                             Accessible.name: qsTranslate("SettingsCatalog", "Wi-Fi")
-                            onToggled: Status.setWifiEnabled(checked)
+                            onRequested: next => Status.setWifiEnabled(next)
                         }
                     }
                     BodyText {
@@ -737,35 +741,34 @@ Window {
                                     outerRadius: Styles.quickSettings.radius // 16 inside the panel
                                     outerGap: 16
                                     required property var modelData
-                                    readonly property bool open: wifiPage.expanded === modelData.ssid
-                                    readonly property bool needsPassword: modelData.secure && !modelData.active
-                                        && (!modelData.known || Network.passwordRequiredSsid === modelData.ssid)
+                                    readonly property bool open: wifiDraft.ssid !== "" && wifiDraft.ssid === modelData.ssid
+                                    readonly property bool needsPassword: wifiDraft.needsKey(modelData)
                                     readonly property bool busy: wifiPage.connecting === modelData.ssid && Network.connectResult === ""
                                     readonly property real fullHeight: open ? 52 + actions.height + 12 : 52
-                                    readonly property bool usable: !busy && (!needsPassword || wifiPage.password.length >= 8)
+                                    readonly property bool usable: open && !busy && !passwordField.composing
+                                        && (!needsPassword || wifiDraft.value.length >= 8)
                                     width: networks.width
                                     height: fullHeight
                                     highlighted: open
                                     text: modelData.ssid
                                     Behavior on height { enabled: Theme.motion > 0; Eased {} }
-                                    onClicked: {
-                                        wifiPage.expanded = open ? "" : modelData.ssid
-                                        wifiPage.password = ""
-                                    }
+                                    onClicked: wifiDraft.select(open ? "" : modelData.ssid)
                                     function activate() {
                                         if (!usable) return
                                         if (modelData.active) {
                                             Network.disconnectWifi(modelData.ssid)
                                         } else {
-                                            wifiPage.connecting = modelData.ssid
-                                            Network.connectWifi(modelData.ssid, needsPassword ? wifiPage.password : "")
+                                            const ssid = modelData.ssid
+                                            const answer = needsPassword ? wifiDraft.take(ssid) : ""
+                                            wifiPage.connecting = ssid
+                                            Network.connectWifi(ssid, answer)
                                         }
                                     }
 
                                     Icon {
                                         x: 12
                                         y: 16
-                                        size: 20
+                                        size: Theme.iconMedium
                                         name: net.modelData.signal > 75 ? "network-wireless-signal-excellent"
                                             : net.modelData.signal > 50 ? "network-wireless-signal-good"
                                             : net.modelData.signal > 25 ? "network-wireless-signal-ok" : "network-wireless-signal-weak"
@@ -810,19 +813,20 @@ Window {
                                                 color: Theme.control
                                                 border.width: 1
                                                 border.color: passwordField.activeFocus ? Theme.accent : Theme.stroke
-                                                MenuTextField {
+                                                WifiKey {
                                                     id: passwordField
                                                     anchors { fill: parent; leftMargin: 10; rightMargin: 10 }
-                                                    verticalAlignment: TextInput.AlignVCenter
-                                                    echoMode: TextInput.Password
-                                                    text: wifiPage.password
-                                                    onTextEdited: wifiPage.password = text
+                                                    draft: wifiDraft
+                                                    ssid: net.modelData.ssid
+                                                    requested: net.needsPassword && !net.busy
+                                                    prompt: passwordHint.text
+                                                    screenPoint: (field, x, y) => root.screenPoint(field, x, y)
                                                     onAccepted: net.activate()
-                                                    mapToScreen: (x, y) => root.screenPoint(passwordField, x, y)
                                                 }
                                                 CaptionText {
+                                                    id: passwordHint
                                                     anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                                                    visible: passwordField.text === ""
+                                                    visible: !passwordField.length && !passwordField.composing
                                                     text: qsTr("Enter the network security key")
                                                 }
                                             }
@@ -874,11 +878,11 @@ Window {
 
                     PageHeader {
                         title: qsTranslate("SettingsCatalog", "Bluetooth")
-                        Switch {
+                        PreferenceSwitch {
                             showLabel: false
-                            checked: Bluetooth.powered
+                            value: Bluetooth.powered
                             Accessible.name: qsTranslate("SettingsCatalog", "Bluetooth")
-                            onToggled: Bluetooth.setPowered(checked)
+                            onRequested: next => Bluetooth.setPowered(next)
                         }
                     }
                     BodyText {
@@ -1141,33 +1145,14 @@ Window {
                             { icon: "preferences-desktop-color", text: qsTranslate("SettingsCatalog", "Color filters"), key: "colorFilter" },
                             { icon: "input-keyboard", text: qsTranslate("SettingsCatalog", "Sticky keys"), key: "stickyKeys" }
                         ]
-                        delegate: ListItem {
-                            id: option
-                            outerRadius: Styles.quickSettings.radius // 16 inside the panel
-                            outerGap: 16
+                        delegate: QuickToggle {
                             required property var modelData
                             width: accessPage.width
-                            height: 48
-                            text: modelData.text
-                            onClicked: Access[option.modelData.key] = !Access[option.modelData.key]
-                            Icon {
-                                x: 12
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: option.modelData.icon
-                                size: 18
-                            }
-                            BodyText {
-                                x: 44
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: option.modelData.text
-                            }
-                            Switch {
-                                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                                showLabel: false
-                                checked: Access[option.modelData.key]
-                                Accessible.name: option.modelData.text
-                                onToggled: Access[option.modelData.key] = checked
-                            }
+                            outerRadius: Styles.quickSettings.radius
+                            label: modelData.text
+                            symbol: modelData.icon
+                            checkedValue: Access[modelData.key]
+                            onRequested: value => Access[modelData.key] = value
                         }
                     }
                     Item { width: 1; height: 8 }

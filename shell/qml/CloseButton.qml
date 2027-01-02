@@ -12,6 +12,7 @@ Fill {
     property alias ink: glyph.color
     property color rest: "#00c42b1c"
     readonly property alias hovered: mouse.containsMouse
+    signal pressed()
     signal clicked()
     width: 28
     height: 24
@@ -28,6 +29,7 @@ Fill {
         id: mouse
         anchors.fill: parent
         hoverEnabled: true
+        onPressed: button.pressed()
         onClicked: button.clicked()
     }
 }

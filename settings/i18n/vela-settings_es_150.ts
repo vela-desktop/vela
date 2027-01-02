@@ -1289,27 +1289,27 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>Everywhere in Vela</source>
-        <translation type="unfinished"></translation>
+        <translation>Por todas partes en Vela</translation>
     </message>
     <message>
         <source>From the language (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Del idioma (%1)</translation>
     </message>
     <message>
         <source>Day, month, year (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Día, mes, año (%1)</translation>
     </message>
     <message>
         <source>Month, day, year (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Mes, día, año (%1)</translation>
     </message>
     <message>
         <source>Year, month, day (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Año, mes, día (%1)</translation>
     </message>
     <message>
         <source>Related settings</source>
@@ -2436,27 +2436,27 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <name>LockScreenPage</name>
     <message>
         <source>Lock screen preview</source>
-        <translation type="unfinished"></translation>
+        <translation>Vista previa de la pantalla de bloqueo</translation>
     </message>
     <message>
         <source>Same as the desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Igual que el escritorio</translation>
     </message>
     <message>
         <source>Couldn&apos;t open this picture. Choose another file.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se ha podido abrir esta imagen. Elige otro archivo.</translation>
     </message>
     <message>
         <source>Use desktop background</source>
-        <translation type="unfinished"></translation>
+        <translation>Usar el fondo de escritorio</translation>
     </message>
     <message>
         <source>Media controls</source>
-        <translation type="unfinished"></translation>
+        <translation>Controles multimedia</translation>
     </message>
     <message>
         <source>Anyone can play, pause or skip tracks without unlocking. Track details stay hidden.</source>
-        <translation type="unfinished"></translation>
+        <translation>Cualquiera puede reproducir, pausar u omitir canciones sin tener que desbloquear el dispositivo. Los detalles de las canciones permanecen ocultos.</translation>
     </message>
 </context>
 <context>
@@ -2471,7 +2471,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power &amp; battery</source>
-        <translation type="unfinished"></translation>
+        <translation>Alimentación y batería</translation>
     </message>
     <message>
         <source>Choose your password manager</source>
@@ -2873,6 +2873,13 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -2928,7 +2935,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Background picture and media controls</source>
-        <translation type="unfinished"></translation>
+        <translation>Imagen de fondo y controles multimedia</translation>
     </message>
 </context>
 <context>
@@ -2939,15 +2946,15 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>%1 min</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 min</translation>
     </message>
     <message>
         <source>On battery</source>
-        <translation type="unfinished">Con batería</translation>
+        <translation>Con batería</translation>
     </message>
     <message>
         <source>Plugged in</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Energy saver</source>
@@ -2967,59 +2974,59 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Could not save your change</source>
-        <translation type="unfinished"></translation>
+        <translation>No se han podido guardar los cambios</translation>
     </message>
     <message>
         <source>Power settings unavailable</source>
-        <translation type="unfinished"></translation>
+        <translation>Las opciones de energía no están disponibles</translation>
     </message>
     <message>
         <source>Check the power settings in vela.conf and vela-shell.conf.</source>
-        <translation type="unfinished"></translation>
+        <translation>Comprueba los ajustes de alimentación en los archivos vela.conf y vela-shell.conf.</translation>
     </message>
     <message>
         <source>Wait for the desktop to reconnect. After an update, sign out and in again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Espera a que el ordenador se vuelva a conectar. Tras una actualización, cierra sesión y vuelve a iniciarla.</translation>
     </message>
     <message>
         <source>Laptop defaults</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración predeterminada para ordenadores portátiles</translation>
     </message>
     <message>
         <source>On battery: %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Con batería: %1.</translation>
     </message>
     <message>
         <source>Use laptop defaults</source>
-        <translation type="unfinished"></translation>
+        <translation>Usar la configuración predeterminada para ordenadores portátiles</translation>
     </message>
     <message>
         <source>Turn off the screen after</source>
-        <translation type="unfinished">Apagar la pantalla después de</translation>
+        <translation>Apagar la pantalla después de</translation>
     </message>
     <message>
         <source>Suspend after</source>
-        <translation type="unfinished"></translation>
+        <translation>Suspender después de</translation>
     </message>
     <message>
         <source>Automatic suspend unavailable</source>
-        <translation type="unfinished"></translation>
+        <translation>La suspensión automática no está disponible</translation>
     </message>
     <message>
         <source>Vela can&apos;t make sure the screen locks before sleep.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede asegurarse de que la pantalla se bloquee antes de entrar en modo de suspensión.</translation>
     </message>
     <message>
         <source>Only the session in use at this computer can suspend it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Solo la sesión que se está utilizando en este ordenador puede suspenderlo.</translation>
     </message>
     <message>
         <source>Vela can&apos;t tell when an app, such as a video, needs the computer awake.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede saber cuándo una aplicación, como una de vídeo, necesita que el ordenador permanezca activo.</translation>
     </message>
     <message>
         <source>The system doesn&apos;t allow suspending without confirmation.</source>
-        <translation type="unfinished"></translation>
+        <translation>El sistema no permite suspender sin confirmación.</translation>
     </message>
     <message>
         <source>Battery notifications</source>
@@ -3059,39 +3066,39 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Plugged in: %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado: %1.</translation>
     </message>
     <message>
         <source>%1 h</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 h</translation>
     </message>
     <message>
         <source>screen off after %1</source>
-        <translation type="unfinished"></translation>
+        <translation>apagar la pantalla tras %1</translation>
     </message>
     <message>
         <source>screen always on</source>
-        <translation type="unfinished"></translation>
+        <translation>pantalla siempre encendida</translation>
     </message>
     <message>
         <source>suspend after %1</source>
-        <translation type="unfinished"></translation>
+        <translation>suspender después de %1</translation>
     </message>
     <message>
         <source>no automatic suspend</source>
-        <translation type="unfinished"></translation>
+        <translation>sin suspensión automática</translation>
     </message>
     <message>
         <source>In use now</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualmente en uso</translation>
     </message>
     <message>
         <source>The saved value is back. Try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>El valor guardado ha vuelto. Inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>No thanks</source>
-        <translation type="unfinished"></translation>
+        <translation>No, gracias</translation>
     </message>
 </context>
 <context>
@@ -3603,11 +3610,11 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>calendar day month year order american european iso region</source>
-        <translation type="unfinished"></translation>
+        <translation>calendario día mes año orden americano europeo iso región</translation>
     </message>
     <message>
         <source>Language</source>
@@ -3815,15 +3822,15 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Suspend after</source>
-        <translation type="unfinished"></translation>
+        <translation>Suspender después de</translation>
     </message>
     <message>
         <source>suspend sleep standby idle timeout battery laptop</source>
-        <translation type="unfinished"></translation>
+        <translation>suspender reposo modo espera tiempo de inactividad batería portátil</translation>
     </message>
     <message>
         <source>Lock screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla de bloqueo</translation>
     </message>
     <message>
         <source>lock screen background picture wallpaper media controls playback music</source>
@@ -4483,8 +4490,8 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Del tema, tal como lo dibuja %1</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation>&quot;%1&quot; no está instalado: se está usando el aspecto del tema</translation>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
+        <translation type="unfinished">&quot;%1&quot; no está instalado</translation>
     </message>
 </context>
 <context>
@@ -4496,14 +4503,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>%1 is in use</source>
         <translation>%1 está en uso</translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation>&quot;%1&quot; no está instalado</translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation>vela.conf menciona un estilo que Vela no puede encontrar, por lo que se está usando el aspecto del tema. Elige uno de los siguientes</translation>
     </message>
     <message>
         <source>From the theme</source>
@@ -4520,6 +4519,22 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Original author: %1</source>
         <translation>Autor original: %1</translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Your own styles: a file in ~/.config/vela/themes/%1/&lt;name&gt;.conf appears here</source>
@@ -4675,7 +4690,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Plugged in</source>
-        <translation type="unfinished"></translation>
+        <translation type="unfinished">Conectado</translation>
     </message>
     <message>
         <source>Charging</source>
@@ -4959,8 +4974,16 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>%1 está en uso</translation>
     </message>
     <message>
+        <source>Check the selected styles to use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
         <translation>Vela no puede usar este archivo: es demasiado grande o es de otra versión</translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Original author: %1</source>
@@ -5093,10 +5116,6 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>&quot;%1&quot; no está instalado</translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation>vela.conf indica un tema que Vela no encuentra: se usa el aspecto propio de Vela</translation>
-    </message>
-    <message>
         <source>This theme has problems</source>
         <translation>Este tema tiene problemas</translation>
     </message>
@@ -5107,6 +5126,22 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>System default (%1)</source>
         <translation>Predeterminado del sistema (%1)</translation>
+    </message>
+    <message>
+        <source>This style is missing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>System appearance</source>

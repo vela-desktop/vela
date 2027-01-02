@@ -5,15 +5,19 @@
 
 #include "controlsregistration.h"
 #include "iconprovider.h"
+#include "language.h"
 #include "quickitems.h"
+#include "renderingpolicy.h"
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QEvent>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -23,6 +27,72 @@
 #include <algorithm>
 
 namespace {
+
+// A fresh Wayland toplevel can start maximized or fullscreen. Its
+// compositor has no previous windowed size to restore after a restart.
+// Remember that size on the client for the first return to windowed.
+class WindowSize final : public QObject {
+public:
+    WindowSize(QQuickWindow* window, vela::controls::Application* application)
+        : QObject(window)
+        , m_window(window)
+        , m_normal(window->size())
+    {
+        window->installEventFilter(this);
+        connect(application, &vela::controls::Application::displayLost, this, [this, application] {
+            const auto view = m_window->visibility();
+            if (m_recover && view == QWindow::Windowed) {
+                // A second disconnect interrupted the restore request.
+                // The next toplevel will start windowed, so supply its
+                // size before the application shows it again.
+                connect(application, &vela::controls::Application::displayRestored, this, &WindowSize::restoreSize,
+                    Qt::SingleShotConnection);
+            }
+            m_recover = view == QWindow::Maximized || view == QWindow::FullScreen;
+        });
+    }
+
+private:
+    bool eventFilter(QObject*, QEvent* event) override
+    {
+        // A client can request a state change before the compositor
+        // answers. A server-initiated maximize can send the resize first.
+        // Check the state on both sides of Qt's platform event delivery.
+        // A configure with unchanged dimensions has no resize event.
+        const bool reply = m_recover && event->type() == QEvent::WindowStateChange && event->spontaneous();
+        if ((event->type() == QEvent::Resize || reply) && m_window->visibility() == QWindow::Windowed) {
+            QMetaObject::invokeMethod(this, &WindowSize::configured, Qt::QueuedConnection);
+        }
+        return false;
+    }
+
+    void configured()
+    {
+        if (m_window->visibility() != QWindow::Windowed) {
+            return;
+        }
+        if (m_recover) {
+            m_recover = false;
+            restoreSize();
+        } else {
+            m_normal = m_window->size();
+        }
+    }
+
+    void restoreSize()
+    {
+        if (m_normal.isEmpty()) {
+            return;
+        }
+        const auto* screen = m_window->screen();
+        const auto available = screen ? screen->availableSize() : QSize();
+        m_window->resize(available.isEmpty() ? m_normal : m_normal.boundedTo(available));
+    }
+
+    QQuickWindow* const m_window;
+    QSize m_normal;
+    bool m_recover = false;
+};
 
 // VELA_ROUNDED_DUMP=<directory>: a development aid for the corners' check
 // (scripts/check-corners.py, docs/visual-coherence.md): twice a second, every
@@ -144,20 +214,82 @@ Appearance* install(QQmlEngine& engine, Appearance::Mode mode)
     if (!StyleForeign::instance) {
         StyleForeign::instance = new Appearance(QCoreApplication::instance(), mode);
     }
+    // Install the filter even in applications which do not use the
+    // Navigation singleton directly from QML.
+    auto* buttons = navigation::Buttons::instance();
     if (!EffectsForeign::instance) {
-        EffectsForeign::instance = new BackgroundEffects(QCoreApplication::instance());
+        auto* effects = new BackgroundEffects(QCoreApplication::instance());
+        EffectsForeign::instance = effects;
+        QObject::connect(effects, &BackgroundEffects::pointerHover, buttons, &navigation::Buttons::setCompositorHover);
+        QObject::connect(
+            effects, &BackgroundEffects::pointerHoverEnded, buttons, &navigation::Buttons::releaseCompositorHover);
     }
-    // Ensure the application-wide side-button filter is installed even if QML
-    // never accesses the Navigation singleton.
-    vela::navigation::Buttons::instance();
-    engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
+    if (!engine.imageProvider(QStringLiteral("icon"))) {
+        engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
+    }
     const QString dump = qEnvironmentVariable("VELA_ROUNDED_DUMP");
-    if (!dump.isEmpty() && qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
-        auto* timer = new QTimer(QCoreApplication::instance());
+    static QPointer<QTimer> timer;
+    if (!dump.isEmpty() && !timer && qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        timer = new QTimer(QCoreApplication::instance());
         QObject::connect(timer, &QTimer::timeout, timer, [dump] { dumpRounded(dump); });
         timer->start(500);
     }
     return StyleForeign::instance;
+}
+
+Application& Application::start(const QString& catalog, Appearance::Mode mode)
+{
+    static QPointer<Application> process;
+    if (!process) {
+        process = new Application(catalog, mode);
+    } else if (process->m_catalog != catalog || process->m_mode != mode) {
+        qFatal("Vela.Controls requires a single application catalog and appearance mode");
+    }
+    return *process;
+}
+
+Application::Application(const QString& catalog, Appearance::Mode mode)
+    : QObject(QCoreApplication::instance())
+    , m_catalog(catalog)
+    , m_mode(mode)
+{
+    navigation::Buttons::instance()->useRegisteredWindows();
+    watchDisplay();
+    language::install(catalog, [this] {
+        dates::Dates::instance()->refresh();
+        emit languageChanged();
+    });
+}
+
+Appearance* Application::attach(QQmlEngine& engine, const QStringList& iconPaths)
+{
+    Appearance* style = install(engine, m_mode);
+    if (!engine.imageProvider(QStringLiteral("fileicon"))) {
+        engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+        if (!iconPaths.isEmpty()) {
+            style->setApplicationIconPaths(iconPaths);
+        }
+    }
+    connect(this, &Application::languageChanged, &engine, &QQmlEngine::retranslate, Qt::UniqueConnection);
+    return style;
+}
+
+QQuickWindow* Application::loadWindow(QQmlApplicationEngine& engine, const QString& uri, const QString& component)
+{
+    attach(engine);
+    const auto index = engine.rootObjects().size();
+    engine.loadFromModule(uri, component);
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().value(index));
+    if (!window || window->isVisible()) {
+        qWarning() << "Expected a hidden root window for" << uri << component;
+        return nullptr;
+    }
+    rendering::requireVulkan(window);
+    EffectsForeign::instance->registerWindow(window);
+    m_windows.removeAll(nullptr);
+    m_windows.append(window);
+    new WindowSize(window, this);
+    return window;
 }
 
 BackgroundEffects* effects()

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -9,12 +11,11 @@ import Vela.Controls
 // Permissions (in place of "Security": read, write, execute for owner, group
 // and others) and Details. OK applies and closes, Apply applies and stays,
 // Cancel closes.
-ShellDialog {
+DialogForm {
     id: root
     dialogPanel: panel
     dialogWidth: 440
     dialogHeight: 600
-    onOutside: root.close()
 
     property var paths: []
     property var info: ({})
@@ -35,21 +36,13 @@ ShellDialog {
     property string defaultAppIcon: ""
     property string error: ""
 
-    Connections {
-        target: Menus
-        function onPropertiesRequested(paths, screen) {
-            Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-            root.load(paths)
-            root.tab = 0
-            root.present()
-        }
+    function openProperties(list, screen) {
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        load(list)
+        tab = 0
+        root.present()
     }
-    // From Explorer too (vela-files), through the shell's socket.
-    Connections {
-        target: Shell
-        function onPropertiesRequested(paths) { Menus.showProperties(paths, Shell.primaryScreen) }
-        function onPropertiesOnScreenRequested(paths, screen) { Menus.showProperties(paths, screen) }
-    }
+
     Connections {
         target: Properties
         function onSizeCounted(token, bytes, onDisk, files, folders) {
@@ -143,16 +136,6 @@ ShellDialog {
             return false
         }
         return true
-    }
-
-    function close() {
-        root.dismiss()
-    }
-
-    onActiveChanged: {
-        if (!active && root.opened && !Menus.isOpen) {
-            close()
-        }
     }
 
     component Label: Text {
@@ -337,14 +320,15 @@ ShellDialog {
             Repeater {
                 model: [{ who: qsTr("Owner"), shift: 6 }, { who: qsTr("Group"), shift: 3 }, { who: qsTr("Others"), shift: 0 }]
                 delegate: Row {
+                    id: permissionRow
                     required property var modelData
                     spacing: 16
-                    Label { text: modelData.who; width: 104 }
+                    Label { text: permissionRow.modelData.who; width: 104 }
                     Repeater {
                         model: [{ what: qsTr("Read"), bit: 4 }, { what: qsTr("Write"), bit: 2 }, { what: root.info.isDir ? qsTr("Open") : qsTr("Execute"), bit: 1 }]
                         delegate: CheckBox {
                             required property var modelData
-                            readonly property int mask: modelData.bit << parent.modelData.shift
+                            readonly property int mask: modelData.bit << permissionRow.modelData.shift
                             text: modelData.what
                             usable: !!root.info.mine
                             checked: (root.permissions & mask) !== 0

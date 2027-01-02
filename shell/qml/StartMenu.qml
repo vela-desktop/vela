@@ -132,35 +132,40 @@ Window {
     // Room between the avatar and Power, for the name and the shortcuts
     // (40 each, 4 apart).
     readonly property real footerRoom: footer.width - 32 - 32 - 12 - 24 - 40 - 8
-    readonly property int shortcutsShown: {
-        const n = shortcutsAvailable.length
-        return n * 44 <= footerRoom ? n : Math.max(0, Math.floor((footerRoom - 44) / 44))
+    StartFooter {
+        id: footerCommands
+        editor: search
+        availableWidth: root.footerRoom
+        shortcuts: root.shortcutsAvailable
+        onOpenShortcut: id => root.openShortcut(id)
+        onOpenMore: id => root.openMoreShortcuts(id)
+        onPowerRequested: powerButton.menuOpen = !powerButton.menuOpen
+        onItemsChanged: Qt.callLater(root.footerChanged)
     }
-    readonly property bool overflowShown: shortcutsShown < shortcutsAvailable.length
+    readonly property int shortcutsShown: footerCommands.shown
+    readonly property bool overflowShown: footerCommands.overflow
     readonly property real nameWidth: Math.max(0, footerRoom - (shortcutsShown + (overflowShown ? 1 : 0)) * 44 - 4)
-    // The footer's items for the keyboard: the shortcuts shown, "…", Power.
-    readonly property var footerItems: {
-        const out = []
-        for (let i = 0; i < shortcutsShown; ++i) {
-            const s = shortcutsAvailable[i]
-            out.push({ name: s.name, activate: () => root.openShortcut(s.id) })
-        }
-        if (overflowShown) {
-            out.push({ name: qsTr("More shortcuts"), activate: () => root.openMoreShortcuts() })
-        }
-        out.push({ name: qsTr("Power"), activate: () => { powerButton.menuOpen = !powerButton.menuOpen } })
-        return out
+    readonly property var footerItems: footerCommands.items
+
+    function footerChanged() {
+        if (part !== "footer")
+            return
+        if (footerSelection < 0)
+            select("search", 0)
+        else
+            announceSelection()
     }
     function openShortcut(id) {
         if (System.openStartShortcut(id)) {
             close()
         }
     }
-    function openMoreShortcuts() {
+    function openMoreShortcuts(initialCommand) {
         const p = screenPoint(moreShortcuts, 0, 0)
-        Menus.open(shortcutsAvailable.slice(shortcutsShown).map(s => ({
-            text: s.name.replace(/&/g, "&&"), icon: s.icon, action: () => root.openShortcut(s.id)
-        })), p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
+        Menus.open(footerCommands.entries(), p.x, p.y, {
+            screen: root.screen ? root.screen.name : Shell.primaryScreen,
+            keyboard: !!initialCommand, initialCommand: initialCommand
+        })
     }
 
     // The Power menu with the keyboard: the arrows through its entries,
@@ -221,7 +226,7 @@ Window {
     // a key moves it; among the results at once, on the first.
     property string part: "search"
     property int pinnedSelection: -1
-    property int footerSelection: -1
+    readonly property int footerSelection: footerCommands.currentIndex
     property bool selecting: false
     onPinnedChanged: {
         pinnedSelection = Math.min(pinnedSelection, pinned.length - 1)
@@ -264,12 +269,12 @@ Window {
         const entries = []
         const recent = Jumps.recent(id, 5)
         if (recent.length > 0) {
-            entries.push({ key: "start.recent", header: qsTr("Recent") })
+            entries.push({ key: "start.recent", get header() { return qsTr("Recent") } })
             recent.forEach(f => entries.push({ key: "start.recent", text: f.name.replace(/&/g, "&&"), icon: f.icon, action: () => { Apps.launchWithFile(id, f.url); root.close() } }))
         }
         const actions = Apps.actions(id)
         if (actions.length > 0) {
-            entries.push({ key: "start.tasks", header: qsTr("Tasks") })
+            entries.push({ key: "start.tasks", get header() { return qsTr("Tasks") } })
             actions.forEach(a => entries.push({ key: "start.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => { Apps.launchAction(id, a.id); root.close() } }))
         }
         if (entries.length > 0) {
@@ -277,23 +282,23 @@ Window {
         }
         const inStart = Shell.startPins.indexOf(id) >= 0
         const taskbar = Tasks.isPinned(id)
-            ? { key: "start.taskbar", text: qsTr("Unpin from &taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
-            : { key: "start.taskbar", text: qsTr("Pin to &taskbar"), icon: "window-pin", action: () => Tasks.pin(id) }
-        const desktop = { key: "start.desktop", text: qsTr("Add to &desktop"), icon: "user-desktop-symbolic", action: () => root.addToDesktop(id) }
+            ? { key: "start.taskbar", get text() { return qsTr("Unpin from &taskbar") }, icon: "window-unpin", action: () => Tasks.unpin(id) }
+            : { key: "start.taskbar", get text() { return qsTr("Pin to &taskbar") }, icon: "window-pin", action: () => Tasks.pin(id) }
+        const desktop = { key: "start.desktop", get text() { return qsTr("Add to &desktop") }, icon: "user-desktop-symbolic", action: () => root.addToDesktop(id) }
         const launcher = Apps.desktopFile(id)
-        const folder = { key: "start.location", text: qsTr("Open file &location"), icon: "document-open-folder", action: () => { System.showInFolder(launcher); root.close() } }
-        const uninstall = { key: "start.uninstall", text: qsTr("&Uninstall"), icon: "edit-delete", enabled: System.canUninstall(launcher), action: () => { System.uninstall(launcher); root.close() } }
+        const folder = { key: "start.location", get text() { return qsTr("Open file &location") }, icon: "document-open-folder", action: () => { System.showInFolder(launcher); root.close() } }
+        const uninstall = { key: "start.uninstall", get text() { return qsTr("&Uninstall") }, icon: "edit-delete", enabled: System.canUninstall(launcher), action: () => { System.uninstall(launcher); root.close() } }
         // The same flat menu for a pinned tile and for all apps; a pinned
         // tile can also move to the front.
         entries.push(inStart
-            ? { key: "start.pin", text: qsTr("&Unpin from Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-            : { key: "start.pin", text: qsTr("&Pin to Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+            ? { key: "start.pin", get text() { return qsTr("&Unpin from Start") }, icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
+            : { key: "start.pin", get text() { return qsTr("&Pin to Start") }, icon: "window-pin", action: () => Shell.pinToStart(id) })
         if (pinnedTile) {
-            entries.push({ key: "start.front", text: qsTr("Move to &front"), icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
+            entries.push({ key: "start.front", get text() { return qsTr("Move to &front") }, icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
         }
         // Out of Start altogether, search included (§5.4); Settings > Start
         // brings it back.
-        const hide = { key: "start.hide", text: qsTr("&Hide from Start"), icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
+        const hide = { key: "start.hide", get text() { return qsTr("&Hide from Start") }, icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
         entries.push(taskbar, desktop, hide, { separator: true }, folder, uninstall)
         return entries
     }
@@ -308,8 +313,8 @@ Window {
     function openCalculatorMenu(item, x, y, row) {
         const p = screenPoint(item, x, y)
         Menus.open([
-            { text: qsTr("&Copy"), icon: "edit-copy", action: () => root.activateResult(row) },
-            { text: qsTr("Copy &expression"), icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
+            { get text() { return qsTr("&Copy") }, icon: "edit-copy", action: () => root.activateResult(row) },
+            { get text() { return qsTr("Copy &expression") }, icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
         ], p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
     }
 
@@ -366,6 +371,8 @@ Window {
         value: root.screen ? root.screen.name : ""
     }
 
+    LoggingCategory { id: panelLog; name: "vela.shell.panels"; defaultLogLevel: LoggingCategory.Info }
+
     function open(target) {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.
@@ -385,6 +392,7 @@ Window {
         visible = true
         Shell.startMenuOpen = true
         motion.open()
+        console.debug(panelLog, "Start entrance opacity", motion.opacity)
         search.forceActiveFocus()
         Effects.setBlur(root, [motion.visibleArea], root.blurRadius)
     }
@@ -416,7 +424,7 @@ Window {
     function resetSelection() {
         part = searching ? "results" : "search"
         pinnedSelection = -1
-        footerSelection = -1
+        footerCommands.select(-1)
         selecting = false
         grid.currentIndex = 0
         grid.positionViewAtBeginning()
@@ -457,7 +465,7 @@ Window {
         part = to
         selecting = to !== "search"
         pinnedSelection = to === "pins" ? index : -1
-        footerSelection = to === "footer" ? index : -1
+        footerCommands.select(to === "footer" ? index : -1)
         if (to === "pins") {
             revealPin(index)
         } else if (to === "list") {
@@ -501,10 +509,8 @@ Window {
             index = results.currentIndex
             count = results.count
         } else if (part === "footer" && footerSelection >= 0) {
-            name = footerItems[footerSelection].name
-            kind = qsTr("button")
-            index = footerSelection
-            count = footerItems.length
+            announce(footerCommands.announcement)
+            return
         }
         if (name !== "") {
             announce(qsTr("%1, %2, %3 of %4").arg(name).arg(kind).arg(index + 1).arg(count))
@@ -523,7 +529,7 @@ Window {
                 activateResult(results.currentIndex)
             }
         } else if (part === "footer" && footerSelection >= 0) {
-            footerItems[footerSelection].activate()
+            footerCommands.activate()
         }
     }
 
@@ -601,12 +607,12 @@ Window {
             return
         case Qt.Key_Return:
         case Qt.Key_Enter:
-            activateSelection()
+            if (!event.isAutoRepeat) activateSelection()
             event.accepted = true
             return
         case Qt.Key_Space:
             if (noText && part !== "search") {
-                activateSelection()
+                if (!event.isAutoRepeat) activateSelection()
                 event.accepted = true
             }
             return
@@ -729,6 +735,7 @@ Window {
         width: root.panelWidth
         height: root.panelHeight
         offset: root.bar.towards(140)
+        initialOpacity: Theme.firstFade(Screen.refreshRate)
         onClosed: root.visible = false
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], root.blurRadius) // the travel while it moves, the panel at rest
 
@@ -742,7 +749,7 @@ Window {
 
             anchors.fill: parent
             radius: root.style.radius
-            color: root.style.surface
+            color: Theme.panel(root, root.style.surface)
             border.width: root.expressive ? 0 : 1 // M3's surfaces have no outline
             border.color: Theme.stroke
 

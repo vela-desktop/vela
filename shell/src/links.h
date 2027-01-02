@@ -17,10 +17,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QSet>
 #include <QSettings>
 #include <QStringList>
 #include <QUrl>
 
+#include <algorithm>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -172,20 +174,43 @@ inline QStringList favoriteFiles()
     return settings.value(QStringLiteral("favorites")).toStringList();
 }
 
-inline bool isFavorite(const QString& path)
+inline bool allFavorites(const QStringList& paths)
 {
-    return favoriteFiles().contains(path);
+    if (paths.isEmpty()) {
+        return false;
+    }
+    const auto list = favoriteFiles();
+    if (paths.size() == 1) {
+        return list.contains(paths.first());
+    }
+    const QSet<QString> favorites(list.cbegin(), list.cend());
+    return std::all_of(paths.cbegin(), paths.cend(), [&](const QString& path) { return favorites.contains(path); });
 }
 
-inline void setFavorite(const QString& path, bool on)
+inline void setFavorites(const QStringList& paths, bool on)
 {
+    if (paths.isEmpty()) {
+        return;
+    }
     QSettings settings(QStringLiteral("Vela"), QStringLiteral("vela-files"));
     settings.sync();
-    QStringList list = settings.value(QStringLiteral("favorites")).toStringList();
-    list.removeAll(path);
-    if (on) {
-        list.prepend(path);
+    const auto current = settings.value(QStringLiteral("favorites")).toStringList();
+    // Match successive prepends, including repeated paths: the last occurrence wins.
+    QStringList list;
+    QSet<QString> selected;
+    for (auto it = paths.crbegin(); it != paths.crend(); ++it) {
+        if (on && !selected.contains(*it)) {
+            list.append(*it);
+        }
+        selected.insert(*it);
     }
-    settings.setValue(QStringLiteral("favorites"), list);
-    settings.sync();
+    for (const auto& path : current) {
+        if (!selected.contains(path)) {
+            list.append(path);
+        }
+    }
+    if (list != current) {
+        settings.setValue(QStringLiteral("favorites"), list);
+        settings.sync();
+    }
 }

@@ -62,6 +62,9 @@ struct Publication {
 };
 Publication publication(const QString& path);
 Identity trashRecord(const QString& path);
+// Mount roots are valid choices for opening a file or directory.
+// Keep them out of every removal and publication snapshot.
+Identity identifyForOpen(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(const QString& path, const Object& parent, Listing* listing = nullptr);
 Identity identify(int fd, const Object& parent);
 Identity identify(const QString& path);

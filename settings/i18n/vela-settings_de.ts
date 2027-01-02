@@ -2873,6 +2873,13 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -4483,8 +4490,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Vom Design, wie %1 es zeichnet</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation>„%1“ ist nicht installiert: Das Aussehen des Designs wird verwendet</translation>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
+        <translation type="unfinished">„%1“ ist nicht installiert</translation>
     </message>
 </context>
 <context>
@@ -4496,14 +4503,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>%1 is in use</source>
         <translation>%1 wird verwendet</translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation>„%1“ ist nicht installiert</translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation>vela.conf nennt einen Stil, den Vela nicht findet, daher wird das Aussehen des Designs verwendet. Wähle unten einen aus</translation>
     </message>
     <message>
         <source>From the theme</source>
@@ -4520,6 +4519,22 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Original author: %1</source>
         <translation>Ursprünglicher Autor: %1</translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Your own styles: a file in ~/.config/vela/themes/%1/&lt;name&gt;.conf appears here</source>
@@ -4959,8 +4974,16 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>%1 wird verwendet</translation>
     </message>
     <message>
+        <source>Check the selected styles to use %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
         <translation>Vela kann diese Datei nicht verwenden: zu groß oder für eine andere Version</translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Original author: %1</source>
@@ -5093,10 +5116,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>„%1“ ist nicht installiert</translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation>vela.conf nennt ein Design, das Vela nicht findet: Velas eigenes Aussehen wird verwendet</translation>
-    </message>
-    <message>
         <source>This theme has problems</source>
         <translation>Dieses Design hat Probleme</translation>
     </message>
@@ -5107,6 +5126,22 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>System default (%1)</source>
         <translation>Systemstandard (%1)</translation>
+    </message>
+    <message>
+        <source>This style is missing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>System appearance</source>

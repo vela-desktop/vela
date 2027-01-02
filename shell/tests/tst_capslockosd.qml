@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Shell.Test as ShellTest
 import "../qml"
 
 // The Caps Lock display (CapsLockOsd.qml, docs/keyboard.md §8.3): what the
@@ -14,7 +15,7 @@ Item {
     width: 400
     height: 300
 
-    CapsLockOsd { id: osd }
+    CapsLockOsd { barStyle: ShellTest.Styles.taskbar; id: osd }
 
     TestCase {
         name: "CapsLockOsd"

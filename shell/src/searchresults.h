@@ -4,8 +4,8 @@
 #pragma once
 
 #include "appsearchfields.h"
+#include "listdiff.h"
 
-#include <QAbstractListModel>
 #include <QHash>
 #include <QList>
 #include <QString>
@@ -27,7 +27,7 @@ struct Query;
 // The apps are those AppModel matches for the same query, in its order.
 // The list changes by difference, like AppModel (listdiff.h): rows that
 // stay keep their delegates.
-class SearchResults : public QAbstractListModel {
+class SearchResults : public ListDiff::Model {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)

@@ -36,6 +36,12 @@ Item {
             card.device = Bluetooth.device(1, { name: "Headset", icon: "audio-headset", paired: true, connected: true })
         }
 
+        function cleanup() {
+            const popup = findChild(find("more"), "menu")
+            popup.close()
+            tryVerify(() => !popup.visible)
+        }
+
         // The menu's entries, as shown.
         function entries() {
             const more = find("more")

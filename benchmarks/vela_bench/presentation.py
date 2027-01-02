@@ -12,6 +12,7 @@ from urllib.parse import quote
 from . import BenchError, explorer, findings, visuals
 from .archive import atomic_text
 from .model import MEASUREMENTS
+from .discovery import runtime_inventory
 from .report_data import pixel_edges, report_context
 from .report_style import STYLE, _comparison_numbers, _e, _number, _table
 from .report import (CARDS, LATENCY, OVERVIEW, SCENARIOS, case_gaps, desktop_differences, measured_series, overview_key,
@@ -100,12 +101,21 @@ def _headline(data):
         if "slow-apps" in phases:
             lines.append(f'<div class="small">B3 controls alone · {intervals(counts, "value", controls=True):,} / '
                          f'{intervals(shares, "samples", controls=True):,}</div>')
+        delivered = [rows[(target, *case, "motion/presented")] for case in cases]
+        submitted = [rows[(target, *case, "motion/submitted")] for case in cases]
+        lines.append(f'<div class="small">Presented {intervals(delivered, "value"):,} / '
+                     f'{intervals(submitted, "value"):,} submissions</div>')
+        if not all(rates):
+            lines.append('<div class="small">Overall fps withheld · missing rate or fewer than 100 intervals</div>')
         if all(rates):
             slowest = min(rates, key=lambda r: r["range"][0])
             name = slowest["scenario"]
             label = SCENARIOS[name.removesuffix("-control")] + (" control" if name.endswith("-control") else "")
             lines.append(f'<div class="small">Slowest block {_number(round(slowest["range"][0], 2))} fps · '
                          f'{_e(label)}</div>')
+        durations = [rows.get((target, *case, "motion/observation_seconds")) for case in cases]
+        if all(durations):
+            lines.append(f'<div class="small">Observed {_number(intervals(durations, "value"))} s in total</div>')
     scope = ", ".join("no load" if phase == "motion" else "four loads and their controls" for phase in phases)
     return ('<aside>Long frame intervals · ' + scope + "".join(lines) +
             '<p>Over 1.5 refresh periods across all blocks</p></aside>')
@@ -319,6 +329,9 @@ def comparison_html(result):
             chunks.append('<p class="warn">' + _e(". ".join(extra)) + "</p>")
         chunks.append(_findings(findings.comparison_findings(outcome, result["replicated"]),
                                 repetitions=max((r["repetitions"] for r in outcome["metrics"]), default=1)))
+        if any(row["phase"] == "overhead" and row["scenario"] == "idle" for row in outcome["metrics"]):
+            chunks.append("<p>Idle windows vary in length. Comparisons use CPU percentage and mean power. "
+                          "Each archive retains the window totals.</p>")
         chunks.append(_release_changes(outcome["metrics"]))
         chunks.append(_release_summary(outcome))
         chunks.append(_details("Installed artifact identity on each side",
@@ -404,7 +417,8 @@ def render_suite(directory, data):
     plan = data["plan"]
     complete = data["selection_complete"]
     common_app = consistent_application(application_identities(plan, data["blocks"]))
-    inventory = data.get("runtime_packages_observed", True)
+    coverage = runtime_inventory(plan["context"].get("environment") or {})
+    inventory = data.get("runtime_packages_observed", True) and coverage == "observed"
     ready = (complete and data["execution_complete"] and inventory and common_app and data["stage"] == "done"
              and not plan.get("vela_sync_test") and data["consistent_load_device"])
     timing, traces, curves = report_context(directory, data)
@@ -425,6 +439,12 @@ def render_suite(directory, data):
               run, _environment(data), "</header><nav>", *links,
               '<a href="#coverage">Coverage</a><a href="#results">Measurements</a>'
               '<a href="#audit">Methodology</a><a class="action" href="./explorer.html">Explore data →</a></nav>']
+    if order := data.get("execution_order"):
+        if order != [block["id"] for block in data["blocks"]]:
+            chunks.append('<p class="warn">Accepted blocks ran out of the planned order. '
+                          'Check for thermal drift and retry effects before interpreting differences.</p>')
+        chunks.append(_details("Actual order of accepted blocks", "<ol>" +
+                               "".join(f"<li>{_e(item)}</li>" for item in order) + "</ol>"))
     if not ready or not data["full_suite_complete"]:
         scope = "Selected subset" if ready else "Limited evidence"
         chunks.append(f'<p class="warn">{scope} · Stage {_e(data["stage"])} · '
@@ -437,7 +457,9 @@ def render_suite(directory, data):
                       'Desktop comparisons are withheld.</p>')
     if not common_app:
         chunks.append(f'<p class="warn">{_e(APPLICATION_MISMATCH)}. Desktop comparisons are withheld.</p>')
-    if not inventory:
+    if coverage == "partial":
+        chunks.append('<p class="warn">Partial runtime inventory. Qt, Wayland and graphics versions are required.</p>')
+    elif not inventory:
         chunks.append('<p class="warn">Runtime package inventory was unavailable. '
                       'Desktop comparisons are withheld.</p>')
     if plan["fast"]:
@@ -478,7 +500,7 @@ def render_suite(directory, data):
             continue
         chunks.append(_details(name + f" · {len(rows)} statistics", _statistics_table(rows)))
     comparison = data["desktop_comparison"]
-    if comparison["differences"]:
+    if ready and comparison["differences"]:
         chunks.append("<h2>Vela and Plasma</h2><p>Left is Plasma. Right is Vela. Differences are descriptive, "
                       "with no overall score or significance claim. Interval subtraction and the observed "
                       "difference range use opposing endpoints. Ranges have no confidence level.</p>")

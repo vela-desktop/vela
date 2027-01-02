@@ -13,6 +13,17 @@ def render(plan, blocks, traces=(), curves=(), edges=None):
 
 
 class StaticViews(unittest.TestCase):
+    def test_animation_and_collector_costs_keep_separate_denominators(self):
+        plan, blocks = fixture(phases=["overhead"], targets=["vela"])
+        scenes = blocks[0]["audit"]["measurements"]["scenarios"]
+        scenes["active-animation"]["resources"].update(cpu_seconds=1.8, elapsed_seconds=40,
+            workload=dict(presented=900, discarded=900, submitted=1800))
+        scenes["idle"]["resources"].update(collector_cpu_seconds=.5, collector_children_cpu_seconds=.75)
+        text = render(plan, blocks)
+        self.assertIn("<td>Vela</td><td>40</td><td>1.8</td><td>900</td><td>900</td><td>2</td>", text)
+        self.assertIn("<td>idle</td><td>Vela</td><td>0.5</td><td>0.75</td>", text)
+        self.assertIn("Transport observations can overlap", text)
+
     def test_selected_phases_and_bound_endpoints(self):
         plan, blocks = fixture(phases=["responsiveness"], targets=["plasma"], fast=False)
         for b in blocks:
@@ -33,7 +44,7 @@ class StaticViews(unittest.TestCase):
         plan, blocks = fixture(phases=["motion"], targets=["vela"], fast=False)
         samples = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
         samples["presentation_intervals_ms"] = dict(samples["presentation_intervals_ms"], samples=99)
-        trace = dict(target="vela", phase="motion", scenario="neutral", repetition=3, intervals=[10, 30, 20])
+        trace = dict(target="vela", phase="motion", scenario="neutral", repetition=3, intervals=[10, 30, 20] * 40)
         text = render(plan, blocks, [trace, dict(trace, scenario="implicit", intervals=[999])])
         self.assertIn("<td>Vela</td><td>12</td><td>—</td>", text)
         self.assertIn("R3</b> · 50.00 fps · 30 ms peak", text)
@@ -81,6 +92,67 @@ class StaticViews(unittest.TestCase):
         self.assertIn("222 ms peak", text)
         self.assertNotIn("111 ms peak", text)
         self.assertNotIn("333 ms peak", text)
+
+    def test_load_strip_does_not_rank_unavailable_rates(self):
+        plan, blocks = fixture(phases=["slow-apps"], targets=["vela"])
+        scenarios = next(b["audit"]["measurements"]["scenarios"] for b in blocks if b["track"] == "client")
+        for sample in scenarios.values():
+            motion = sample["motion"]
+            motion.update(presented=100, discarded=500, gaps_over_1_5_refresh_periods=0)
+            motion["presentation_intervals_ms"] = dict(motion["presentation_intervals_ms"], samples=99, mean=16)
+        traces = [dict(target="vela", phase="slow-apps", scenario=mode, repetition=1, intervals=[16] * 99)
+                  for mode in ("cpu", "gpu", "explicit", "implicit")]
+        text = render(plan, blocks, traces)
+        self.assertNotIn("lowest effective rate", text)
+        self.assertIn("No load has enough intervals", text)
+        self.assertIn("99 intervals", text)
+
+        # A single eligible load can be identified without ranking the others.
+        gpu = scenarios["gpu"]["motion"]
+        gpu.update(presented=101, discarded=499)
+        gpu["presentation_intervals_ms"]["samples"] = 100
+        traces[1]["intervals"].append(16)
+        text = render(plan, blocks, traces)
+        self.assertIn("Frame pacing under load · GPU contention", text)
+        self.assertIn("62.50 fps", text)
+        self.assertNotIn("lowest effective rate", text)
+
+    def test_load_rate_tiebreak_requires_every_desktop_and_repetition(self):
+        plan, blocks = fixture(phases=["slow-apps"], fast=False)
+        traces = [dict(target="vela", phase="slow-apps", scenario=mode, repetition=1, intervals=[mean] * 100)
+                  for mode, mean in (("cpu", 20), ("gpu", 10))]
+        short = {}
+        for block in blocks:
+            if block["track"] != "client":
+                continue
+            for mode, sample in block["audit"]["measurements"]["scenarios"].items():
+                motion = sample["motion"]
+                mean = 20 if mode == "cpu" else 10
+                count = 100
+                if block["target"] == "plasma" and block["repetition"] == 2:
+                    short[mode] = motion
+                    count = 99
+                motion.update(presented=count + 1, discarded=599 - count, gaps_over_1_5_refresh_periods=0)
+                motion["presentation_intervals_ms"] = dict(motion["presentation_intervals_ms"], samples=count, mean=mean)
+
+        # Vela has a rate for every load. Plasma lacks one repetition per load.
+        text = render(plan, blocks, traces)
+        self.assertIn("This trace is an example", text)
+        self.assertNotIn("eligible load", text)
+
+        # Only GPU has complete rates across both desktops, even though Vela's CPU rate is lower.
+        gpu = short["gpu"]
+        gpu.update(presented=101, discarded=499)
+        gpu["presentation_intervals_ms"]["samples"] = 100
+        text = render(plan, blocks, traces)
+        self.assertIn("Frame pacing under load · GPU contention", text)
+        self.assertIn("eligible load", text)
+
+        # A long interval still takes priority over complete frame rates.
+        short["cpu"]["gaps_over_1_5_refresh_periods"] = 1
+        text = render(plan, blocks, traces)
+        self.assertIn("Frame pacing under load · CPU contention", text)
+        self.assertIn("highest share of long intervals", text)
 
     def test_matched_effect_uses_control_in_each_block(self):
         plan, blocks = fixture(phases=["slow-apps"], targets=["vela"], fast=False)

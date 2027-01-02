@@ -3,7 +3,8 @@
 
 #pragma once
 
-#include <QAbstractListModel>
+#include "listdiff.h"
+
 #include <QHash>
 #include <QList>
 #include <QPointer>
@@ -24,7 +25,7 @@ class ForeignToplevelManager;
 // The taskbar buttons, like Windows 11: pinned apps first (open or not), then
 // the other open apps, in the order they were started. Windows of the same app
 // are under a single button.
-class TaskbarModel : public QAbstractListModel {
+class TaskbarModel : public ListDiff::Model {
     Q_OBJECT
     Q_PROPERTY(QStringList pinnedIds READ pinnedIds WRITE setPinnedIds NOTIFY pinnedIdsChanged)
     // Pinned apps have already been saved (otherwise the defaults are used).
@@ -114,8 +115,19 @@ private:
         QList<ForeignToplevel*> windows;
         bool attention = false;
         ForeignToplevel* attentionTarget = nullptr;
-        qlonglong badgeCount = 0;
+        bool urgent = false;
+        QString badgeGroup = {};
+        QString badgeCount = {};
         double progress = -1;
+
+        // Toplevel state changes in place before windowsChanged arrives.
+        bool hasWindows = false;
+        bool windowActive = false;
+        QString activeWindowId = {};
+        QStringList windowIds = {};
+        QStringList iconWindowIds = {};
+        void captureWindowRoles();
+        QList<int> changedRoles(const Item& next) const;
     };
 
     void rebuild();
@@ -123,6 +135,9 @@ private:
     QList<Item> filteredItems() const;
     ForeignToplevel* attentionWindow(const Item& item) const;
     ForeignToplevel* recentWindow(int row) const;
+    void updateBadges(const QStringList& groups);
+    void readBadge(Item& item) const;
+    void scheduleButtonRects();
     void sendButtonRects();
 
     TaskbarModel* m_source = nullptr;
@@ -138,6 +153,9 @@ private:
     QPointer<QWindow> m_panel;
     QList<QPointer<ForeignToplevel>> m_windowsWithRect;
     QHash<QString, QRect> m_buttonRects; // by app key
+    QSet<QString> m_dirtyButtons;
+    bool m_membershipChanged = false;
+    bool m_rectsScheduled = false;
     bool m_pinsSaved = false;
     QList<QPointer<ForeignToplevel>> m_hiddenByDesktop; // minimized by "Show desktop"
 };

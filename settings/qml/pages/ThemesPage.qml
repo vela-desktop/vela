@@ -24,7 +24,7 @@ Page {
         .concat(page.visibleFonts.map(name => ({ text: name, value: name })))
     // The theme in use, as the shell takes it (themefile.h): its tokens and
     // what is wrong in it; again when a theme file changes (themesRevision).
-    readonly property var resolved: { page.prefs.visualTheme; page.prefs.themesRevision; return page.prefs.resolveTheme(page.prefs.visualTheme) }
+    readonly property var resolved: { page.prefs.visualTheme; page.prefs.themesRevision; page.prefs.surfaceStyles; return page.prefs.resolveTheme(page.prefs.visualTheme) }
 
     // The installed fonts and themes are read once, here when the page opens.
     Component.onCompleted: page.prefs.refreshDesktopThemes()
@@ -42,6 +42,8 @@ Page {
     function describe(problem) {
         let what = ""
         switch (problem.kind) {
+        case "missing-style": what = qsTr("This style is missing"); break
+        case "unreadable": what = qsTr("The file could not be read"); break
         case "not-key-value": what = qsTr("not a key=value line"); break
         case "unknown-token": what = qsTr("%1 is not a theme token").arg(problem.key); break
         case "expects-color": what = qsTr("%1 needs a color like #RRGGBB, not \"%2\"").arg(problem.key).arg(problem.value); break
@@ -74,16 +76,18 @@ Page {
         // Only when the theme in use has something wrong.
         visible: !page.resolved.installed || page.resolved.problems.length > 0
         Card {
-            visible: !page.resolved.installed
+            visible: !page.resolved.installed && page.resolved.problems.length === 0
             icon: "dialog-warning"
             title: qsTr("\"%1\" isn't installed").arg(page.prefs.visualTheme)
-            description: qsTr("vela.conf names a theme Vela can't find: Vela's own look is used")
+            description: qsTr("Vela keeps the last working appearance until the file is available")
         }
         Card {
             visible: page.resolved.problems.length > 0
             icon: "dialog-warning"
             title: qsTr("This theme has problems")
-            description: qsTr("Vela uses what it can and skips the rest")
+            description: page.resolved.complete === false
+                ? qsTr("Vela keeps the last working appearance until these files are fixed")
+                : qsTr("Vela uses what it can and skips the rest")
             contentItem: Column {
                 x: 48
                 width: parent.width - 64

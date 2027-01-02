@@ -33,9 +33,17 @@ Window {
     readonly property string text: Menus.tooltip ? Menus.tooltip.text : ""
 
     Connections {
+        target: Navigation
+        function onHoverAllowedChanged() {
+            if (!Navigation.hoverAllowed)
+                Menus.tooltip = null
+        }
+    }
+
+    Connections {
         target: Menus
         function onTooltipChanged() {
-            if (Menus.tooltip) {
+            if (Menus.tooltip && Navigation.hoverAllowed) {
                 root.show(Menus.tooltip)
             } else {
                 motion.close()
@@ -75,7 +83,7 @@ Window {
             objectName: "tooltip"
             anchors.fill: parent
             radius: root.expressive ? Theme.shapeExtraSmall : Theme.radius
-            color: root.expressive ? Theme.inverseSurface : Theme.popup
+            color: root.expressive ? Theme.inverseSurface : Theme.panel(root, Theme.popup)
             border.width: root.expressive ? 0 : 1
             border.color: Theme.stroke
 

@@ -20,7 +20,7 @@ import time
 from . import BenchError
 from .archive import atomic_json, decode_json
 from .conditions import connector
-from .diagnostics import distribution, parse_probe, stop_instrument, user_command
+from .diagnostics import distribution, parse_probe, stop_instrument, user_command, verify_refresh
 from .pixels import CAPTURE_LIMIT, require_capture_space, save_capture
 from .targets import DESKTOPS, EXT_IMAGE_COPY, KWIN_SCREENSHOT, measured
 
@@ -303,7 +303,7 @@ def stop_process(process):
 
 
 def run_input(host, record, directory, target, layout, health, *, delay=0, capture_profile=None,
-              measurement_name=None, on_instrument=None):
+              measurement_name=None, on_instrument=None, physical_profile=None):
     if measurement_name not in (None, "measure-input", "measure-explicit-control-input", "measure-implicit-control-input", "measure-explicit-input", "measure-implicit-input", "measure-cpu-control-input", "measure-cpu-input", "measure-gpu-control-input", "measure-gpu-input"):
         raise BenchError("Unknown fixed input measurement")
     count = 105 if measurement_name else (5 if delay else INPUTS)
@@ -386,6 +386,8 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
                     pass
             input_rows = lines.records
             metrics = parse_input(input_rows, injections, count=count, delay=delay)
+            if physical_profile is not None:
+                verify_refresh(input_rows, physical_profile)
             if capture:
                 capture_rows = capture.result(timeout=65)
                 ids = {row["frame"] for row in input_rows if row.get("event") == "presented"}

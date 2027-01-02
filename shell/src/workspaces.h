@@ -18,6 +18,7 @@ class Workspaces : public QObject {
     Q_PROPERTY(int current READ current NOTIFY changed)
     Q_PROPERTY(int count READ count NOTIFY changed)
     Q_PROPERTY(QStringList names READ names NOTIFY changed)
+    Q_PROPERTY(QStringList keys READ keys NOTIFY changed)
     // the window's ext identifier -> desktop (-1: all)
     Q_PROPERTY(QVariantMap windows READ windows NOTIFY changed)
     Q_PROPERTY(QStringList stickyApps READ stickyApps NOTIFY changed)
@@ -28,24 +29,26 @@ class Workspaces : public QObject {
 public:
     explicit Workspaces(QObject* parent = nullptr);
 
-    int current() const { return m_current; }
-    int count() const { return int(m_names.size()); }
-    QStringList names() const { return m_names; }
-    QVariantMap windows() const { return m_windows; }
-    QString outputOf(const QString& window) const { return m_outputs.value(window).toString(); }
-    bool needsAttention(const QString& window) const { return m_attention.contains(window); }
-    QStringList stickyApps() const { return m_stickyApps; }
-    QVariantList snapGroups() const { return m_snapGroups; }
+    int current() const { return m_state.current; }
+    int count() const { return int(m_state.names.size()); }
+    QStringList names() const { return m_state.names; }
+    QStringList keys() const { return m_state.keys; }
+    QVariantMap windows() const { return m_state.windows; }
+    QString outputOf(const QString& window) const { return m_state.outputs.value(window).toString(); }
+    bool needsAttention(const QString& window) const { return m_state.attention.contains(window); }
+    QStringList stickyApps() const { return m_state.stickyApps; }
+    QVariantList snapGroups() const { return m_state.snapGroups; }
 
     // A window's desktop (-1: all; -2: unknown).
     Q_INVOKABLE int workspaceOf(const QString& window) const;
 
-    Q_INVOKABLE void switchTo(int index);
+    // Keys travel as strings so QML never rounds an id to a double.
+    Q_INVOKABLE void switchTo(const QString& key);
     Q_INVOKABLE void create(bool switchTo = false);
-    Q_INVOKABLE void remove(int index);
-    Q_INVOKABLE void rename(int index, const QString& name);
-    Q_INVOKABLE void move(int from, int to);
-    Q_INVOKABLE void moveWindow(const QString& window, int index);
+    Q_INVOKABLE void remove(const QString& key);
+    Q_INVOKABLE void rename(const QString& key, const QString& name);
+    Q_INVOKABLE void move(const QString& key, int direction);
+    Q_INVOKABLE void moveWindow(const QString& window, const QString& key);
     Q_INVOKABLE void moveWindowToNew(const QString& window);
     Q_INVOKABLE void setWindowSticky(const QString& window, bool on);
     Q_INVOKABLE void setAppSticky(const QString& window, bool on);
@@ -59,11 +62,17 @@ signals:
     void changed();
 
 private:
-    QStringList m_names;
-    int m_current = 0;
-    QVariantMap m_windows;
-    QVariantMap m_outputs;
-    QSet<QString> m_attention;
-    QStringList m_stickyApps;
-    QVariantList m_snapGroups;
+    struct Snapshot {
+        QStringList names;
+        QStringList keys;
+        int current = 0;
+        QVariantMap windows;
+        QVariantMap outputs;
+        QSet<QString> attention;
+        QStringList stickyApps;
+        QVariantList snapGroups;
+
+        bool operator==(const Snapshot&) const = default;
+    };
+    Snapshot m_state;
 };

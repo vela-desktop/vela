@@ -52,7 +52,7 @@ def render_explorer(data, traces, curves=()):
         notes.append("Diagnostic profile.")
     if data["planned_repetitions"] == 1:
         notes.append("Single pass. Repeatability cannot be inferred.")
-    if not data["desktop_comparison"]["differences"]:
+    if not payload["difference"]:
         notes.append("No desktop comparisons are available.")
     warning = '<p class="warn">' + " ".join(notes) + "</p>" if notes else ""
     # Only an eligible pair may share a plot, like the difference column.

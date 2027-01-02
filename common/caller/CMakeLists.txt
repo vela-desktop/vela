@@ -10,6 +10,11 @@ target_compile_definitions(vela-sandbox PRIVATE _GNU_SOURCE)
 target_compile_options(vela-sandbox PRIVATE -Wall -Wextra -Wno-unused-parameter)
 set_target_properties(vela-sandbox PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
+# A shell-only build needs just the dependency-free sandbox library.
+if(NOT VELA_BUILD_COMPOSITOR)
+    return()
+endif()
+
 # vela-caller: who may call a Vela session daemon on D-Bus (caller.h),
 # shared by vela-bluetooth and vela-update-daemon. C17 with sd-bus.
 find_package(PkgConfig)

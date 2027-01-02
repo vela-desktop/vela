@@ -11,12 +11,11 @@ import Vela.Controls
 // - "Choose another app": suggested apps and all the others, "Just once" or
 //   "Always" (it becomes the default app for that file type);
 // - New > Shortcut: the two-step wizard (the item, then the name).
-ShellDialog {
+DialogForm {
     id: root
     dialogPanel: panel
     dialogWidth: root.mode === "openWith" ? 440 : root.mode === "shortcut" ? 500 : 420
     dialogHeight: (root.mode === "share" ? share.height : root.mode === "openWith" ? openWith.height : shortcut.height) + 48
-    onOutside: root.close()
     onDismissed: root.mode = ""
 
     property string mode: "" // "share", "openWith" or "shortcut"
@@ -35,34 +34,17 @@ ShellDialog {
     property int step: 0
     property string error: ""
 
-    Connections {
-        target: Menus
-        function onShareRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithRequested(path, screen) { root.openWith(path, screen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-    }
-    // From Explorer too.
-    Connections {
-        target: Shell
-        function onShareRequested(paths) { root.openShare(paths, Shell.primaryScreen) }
-        function onOpenWithRequested(path) { root.openWith(path, Shell.primaryScreen) }
-        function onNewShortcutRequested(folder, screen, directoryId) { root.openShortcut(folder, screen, directoryId) }
-        function onShareOnScreenRequested(paths, screen) { root.openShare(paths, screen) }
-        function onOpenWithOnScreenRequested(path, screen) { root.openWith(path, screen) }
-    }
-
-    function show(screen) {
-        Shell.placeOnScreen(root, screen || Shell.primaryScreen)
-        present()
-    }
-    function close() {
-        root.dismiss()
+    function show(screen, nextMode) {
+        // Moving to another output destroys the old layer, and Qt can
+        // restore its last configured size. Size the new form afterwards.
+        Shell.placeOnScreen(host, screen || Shell.primaryScreen)
+        mode = nextMode
+        root.present()
     }
     function openShare(list, screen) {
         paths = list
-        mode = "share"
         FileActions.findDevices()
-        show(screen)
+        show(screen, "share")
     }
     function openWith(file, screen) {
         path = file
@@ -72,8 +54,7 @@ ShellDialog {
         chosen = suggested.length > 0 ? suggested[0].id : ""
         appSearch.text = ""
         filterApps()
-        mode = "openWith"
-        show(screen)
+        show(screen, "openWith")
         appSearch.forceActiveFocus()
     }
     // The apps that match what is typed, the strongest first in each group
@@ -106,8 +87,7 @@ ShellDialog {
         error = ""
         targetField.text = ""
         nameField.text = ""
-        mode = "shortcut"
-        show(screen)
+        show(screen, "shortcut")
         targetField.forceActiveFocus()
     }
     function launchChosen(always) {
@@ -137,30 +117,17 @@ ShellDialog {
         close()
     }
 
-    onActiveChanged: {
-        if (!active && root.opened && !Menus.isOpen) {
-            close()
-        }
-    }
-
-    component Title: Text {
+    component Title: RoleText {
         width: parent.width
-        color: Theme.text
-        font.pixelSize: 20
-        font.weight: Font.DemiBold
-        wrapMode: Text.WordWrap
+        role: RoleText.Subtitle
     }
-    component Section: Text {
-        color: Theme.text
-        font.pixelSize: Theme.fontBody
-        font.weight: Font.DemiBold
-        topPadding: 8
+    component Section: RoleText {
+        role: RoleText.Label
+        topPadding: Theme.gap
     }
-    component Note: Text {
+    component Note: RoleText {
         width: parent.width
-        color: Theme.textSecondary
-        font.pixelSize: Theme.fontBody
-        wrapMode: Text.WordWrap
+        secondary: true
     }
     // A row with an icon (Share targets, apps); `checked`, the chosen app.
     component Choice: ListItem {

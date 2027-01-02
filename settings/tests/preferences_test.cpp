@@ -266,7 +266,7 @@ private slots:
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
         engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
-        // The Settings module flattens pages/ next to Choice.qml.
+        // The Settings module flattens pages/ next to its row types.
         QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TimeLanguagePage.qml"));
         QVERIFY(page.open(QIODevice::ReadOnly));
         QQmlComponent component(&engine);
@@ -780,7 +780,8 @@ private slots:
         };
         QVERIFY(replace(initial));
         Preferences prefs;
-        LockPreview preview(prefs);
+        Appearance style;
+        LockPreview preview(prefs, style);
         QCOMPARE(prefs.lockWallpaper(), initial);
         // Keep Qt's shared reader cache alive across a replacement that
         // preserves both pieces of metadata used by QSettings::sync().
@@ -880,7 +881,8 @@ private slots:
         QQmlEngine engine;
         vela::controls::install(engine, Appearance::Mode::Apps);
         engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
-        engine.addImageProvider(QStringLiteral("lockpreview"), new LockPreview(prefs));
+        auto* provider = new LockPreview(prefs, style);
+        engine.addImageProvider(QStringLiteral("lockpreview"), provider);
         QQuickWindow window;
         window.resize(640, 600);
         QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/LockScreenPage.qml"));
@@ -941,6 +943,57 @@ private slots:
         QCOMPARE(requests.count(), 0);
         QCOMPARE(source(), dark);
 
+        // The lock reads the current files when it starts. A running app
+        // keeps its last complete theme until a broken package is repaired.
+        {
+            const QString conf = QStringLiteral("config/vela/vela.conf");
+            const QString package = QStringLiteral("config/vela/themes/lock-test.conf");
+            const auto restore = qScopeGuard([&] {
+                QFile::remove(home().filePath(conf));
+                QFile::remove(home().filePath(package));
+                style.watchAndReload();
+            });
+            const QByteArray theme("controls-variant=expressive\n");
+            QVERIFY(writeFile(package, theme));
+            QVERIFY(writeFile(conf, "theme=lock-test\n"));
+            style.watchAndReload();
+            QCOMPARE(style.appliedTheme(), QStringLiteral("lock-test"));
+            const auto generation = style.generation();
+            prefs.setLockMediaControls(true);
+            // The background of the media controls between two glyphs is
+            // independent of the current time, language and system font.
+            const auto mediaColor = [&] {
+                return provider->requestImage(QStringLiteral("dark/test"), nullptr, {}).pixelColor(306, 290);
+            };
+            const QColor expressive = mediaColor();
+            QTRY_COMPARE(pixel(betweenButtons), expressive);
+            const auto configured = source();
+            QVERIFY(QFile::remove(home().filePath(package)));
+            QCOMPARE(mediaColor(), expressive);
+            style.watchAndReload();
+            QCOMPARE(source(), configured);
+            QCOMPARE(style.generation(), generation);
+            const auto fallback = mediaColor();
+            QVERIFY(fallback != expressive);
+            QTRY_VERIFY(source() != configured);
+            QTRY_COMPARE(pixel(betweenButtons), fallback);
+            const auto missing = source();
+            style.watchAndReload();
+            QCOMPARE(source(), missing);
+
+            QVERIFY(writeFile(package, theme));
+            QCOMPARE(mediaColor(), fallback);
+            style.watchAndReload();
+            QCOMPARE(source(), missing);
+            QCOMPARE(mediaColor(), expressive);
+            QTRY_VERIFY(source() != missing);
+            QTRY_COMPARE(pixel(betweenButtons), expressive);
+            prefs.setLockMediaControls(false);
+            QCOMPARE(style.generation(), generation);
+        }
+
+        QTRY_VERIFY(pixel(betweenButtons).red() > 150);
+
         // The clock is painted into the image, so changing only the font
         // family must request a fresh image after the font is applied.
         {
@@ -953,13 +1006,17 @@ private slots:
             });
             style.watchAndReload();
             const auto beforeFont = source();
+            const auto revision = [preview] { return preview->property("revision").toInt(); };
+            const int beforeRevision = revision();
             const QFont chosen(QStringLiteral("Vela Preview Test"), 10);
             QVERIFY(writeFile(path, "[General]\nfont=" + chosen.toString().toUtf8() + "\n"));
             style.watchAndReload();
             QCOMPARE(QGuiApplication::font().family(), chosen.family());
-            QVERIFY(source() != beforeFont);
+            QCOMPARE(revision(), beforeRevision + 1);
+            QTRY_VERIFY(source() != beforeFont);
             const auto afterFont = source();
             style.watchAndReload();
+            QCOMPARE(revision(), beforeRevision + 1);
             QCOMPARE(source(), afterFont);
         }
         auto* dialog = object->findChild<QObject*>(QStringLiteral("lockPhotoDialog"));
@@ -2801,6 +2858,37 @@ private slots:
         prefs.startWatching();
         prefs.reload();
         QCOMPARE(desktop.count(), 1);
+    }
+
+    void themeFailureDoesNotPreviewAPartialLook()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "theme=incomplete\n"));
+        const QString name = QStringLiteral("incomplete");
+        const QString file = QStringLiteral("config/vela/themes/incomplete.conf");
+        QVERIFY(writeFile(file, "inherits=absent\nradius=8\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        auto result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("installed")).toBool());
+        QVERIFY(!result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(!result.value(QStringLiteral("complete")).toBool());
+        QVERIFY(result.value(QStringLiteral("tokens")).toMap().isEmpty());
+        QVERIFY(writeFile(file, "radius=8\nunknown=5\n"));
+        result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(result.value(QStringLiteral("complete")).toBool());
+        QCOMPARE(result.value(QStringLiteral("problems")).toList().size(), 1);
+        QCOMPARE(result.value(QStringLiteral("tokens")).toMap().value(QStringLiteral("radius")).toDouble(), 8.0);
+        prefs.setSurfaceStyle(QStringLiteral("taskbar"), QStringLiteral("unavailable"));
+        result = prefs.resolveTheme(name);
+        QVERIFY(result.value(QStringLiteral("usable")).toBool());
+        QVERIFY(!result.value(QStringLiteral("complete")).toBool());
+        QCOMPARE(result.value(QStringLiteral("problems"))
+                     .toList()
+                     .constLast()
+                     .toMap()
+                     .value(QStringLiteral("kind"))
+                     .toString(),
+            QStringLiteral("missing-style"));
     }
 
     void deferredWatchingInvalidatesResolvedThemesOnce()

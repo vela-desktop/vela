@@ -93,7 +93,9 @@ def main(vela_sync_test=False):
         profile={'mode':{'refresh_mhz':60000}}
         atomic_json(directory/'vela-session.json',{'session':{'User':str(os.getuid())}})
         try:
-            with patch.object(measurements,'motion_metrics',motion),patch.object(measurements,'producer_metrics',producer):
+            from functools import partial
+            with patch.multiple(measurements, motion_metrics=motion, producer_metrics=producer,
+                                input_metrics=partial(measurements.input_metrics, physical_output_required=False)):
                 result=measurements.run_workload(Host(),{'uid':os.getuid(),'gid':os.getgid()},directory,'vela',layout,profile,'slow-apps',lambda:None,
                     progress=lambda label:print(label,flush=True))
                 assert result['status']=='passed',result['failures']

@@ -14,12 +14,8 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     WheelScroll {}
     readonly property var recent: Places.recent
-    property var favorites: Places.favorites
+    readonly property var favorites: Places.favorites
     Component.onCompleted: Places.refreshRecent()
-    Connections {
-        target: Places
-        function onFavoritesChanged() { page.favorites = Places.favorites }
-    }
 
     // A file row (Favorites and Recent): name, date, folder.
     component FileRow: PlaceTile {
@@ -56,17 +52,17 @@ Flickable {
         onContextRequested: p => {
             const path = row.modelData.path
             const location = row.modelData.location
-            const favorite = Places.isFavorite(path)
+            const favorite = Places.allFavorites([path])
             page.tab.menus.open([
-                { key: "file.open", text: qsTr("&Open"), icon: "document-open", action: () => Ops.open([path]) },
-                { key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
+                { key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", action: () => Ops.open([path]) },
+                { key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic", action: () => page.tab.navigate(location, path) },
                 { separator: true },
                 favorite
-                    ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, false) }
-                    : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => Places.setFavorite(path, true) },
-                { key: "file.share", text: qsTr("&Share"), icon: "document-share", action: () => Ops.share([path]) },
-                { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
-                { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
+                    ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], false) }
+                    : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites([path], true) },
+                { key: "file.share", get text() { return qsTr("&Share") }, icon: "document-share", action: () => Ops.share([path]) },
+                { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", action: () => Ops.copyAsPath([path]) },
+                { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
             ], p.x, p.y)
         }
     }
@@ -111,11 +107,11 @@ Flickable {
                     onContextRequested: p => {
                         const path = tile.modelData.path
                         page.tab.menus.open([
-                            { text: qsTr("&Open"), icon: "document-open", action: () => page.tab.navigate(path) },
-                            { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => page.tab.openInNewTab(path) },
+                            { get text() { return qsTr("&Open") }, icon: "document-open", action: () => page.tab.navigate(path) },
+                            { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => page.tab.openInNewTab(path) },
                             { separator: true },
-                            { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(path) },
-                            { text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([path]) }
+                            { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(path) },
+                            { get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([path]) }
                         ], p.x, p.y)
                     }
                     FileDrop {

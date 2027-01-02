@@ -7,6 +7,7 @@ import contextlib
 import copy
 import io
 from pathlib import Path
+import signal
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -106,6 +107,31 @@ class Execution(unittest.TestCase):
             )
 
         self.audit.side_effect = audit
+
+    def test_interrupted_stop_error_reaches_the_checkpoint_without_continuation(self):
+        def interrupted(host, targets, **options):
+            options["on_recovery_error"]("stop deadline exceeded")
+            return 130
+
+        def full_log(message, **kwargs):
+            if message.startswith("Block interrupted"):
+                raise OSError("console unavailable")
+
+        self.begin.side_effect = interrupted
+        with (patch("vela_bench.campaign.verify_failed_block_restoration") as continuation,
+              patch("vela_bench.campaign.print", side_effect=full_log, create=True)):
+            self.assertEqual(self.campaign(fast=True), 130)
+        continuation.assert_not_called()
+        self.begin.assert_called_once()
+        data = latest(self.layout)
+        self.assertEqual(data["stage"], "interrupted")
+        self.assertEqual([row["status"] for row in data["blocks"]], ["interrupted", "not-run"])
+        message = data["blocks"][0]["error"]
+        self.assertIn("interrupted", message)
+        self.assertIn("stop deadline exceeded", message)
+        root = self.layout.base / "campaigns" / data["run_id"]
+        self.assertEqual(read_json(root / "manifest.json")["error"], message)
+        self.assertEqual(read_events(root / "events.jsonl")[-1]["error"], message)
 
     def test_recovered_failure_continues_other_desktop_and_later_phase_with_failed_report(self):
         self.use_recovered_failure()
@@ -242,6 +268,17 @@ class Execution(unittest.TestCase):
         self.assertEqual(data["stage"], "interrupted")
         self.assertEqual(data["blocks"][0]["status"], "interrupted")
         self.assertEqual(data["blocks"][1]["status"], "not-run")
+
+    def test_controller_failure_stops_even_after_confirmed_worker_recovery(self):
+        self.use_recovered_failure()
+        def supervision_error(*args, **kwargs):
+            self.recoverable_failure(*args, **kwargs)
+            raise BenchError("Control channel failed")
+
+        self.begin.side_effect = supervision_error
+        self.assertEqual(self.campaign(phases=["motion", "overhead"], fast=True), 1)
+        self.assertEqual(self.calls, ["vela"])
+        self.assertEqual(latest(self.layout)["blocks"][0]["error"], "Control channel failed")
 
     def test_recovered_state_waits_for_systemd_worker_deactivation_before_continuing(self):
         self.use_recovered_failure()
@@ -417,11 +454,20 @@ class Execution(unittest.TestCase):
         self.layout.home.mkdir()
         return source
 
-    def test_worker_receipt_is_published_only_after_full_fixed_controls(self):
+    def run_worker_controls(self, source, *, bad_refresh=False):
+        from test_diagnostics import encode, stream
+        from vela_bench.diagnostics import FRAMES
         from vela_bench.pilot import worker
         from unittest.mock import Mock
-        source = self.worker_fixture()
-        record = {'uid': 1001, 'gid': 1001}
+        record = {'uid': 1001, 'gid': 1001, 'files': {}}
+        def run(command, **kwargs):
+            if str(self.layout.probe) in command:
+                delay = int(command[command.index('--delay-ms') + 1])
+                rows = stream(FRAMES, delay)
+                if bad_refresh and delay == 0:
+                    rows[3]['refresh_ns'] = 0
+                return SimpleNamespace(stdout=encode(rows), stderr='', returncode=0)
+            return SimpleNamespace(stdout='')
         input_call = Mock(side_effect=[
             {'status': 'passed', 'session_accounting': {'status': 'passed'},
              'metrics': {'injection_to_presentation_upper_ms': {'p50': value}}}
@@ -433,7 +479,7 @@ class Execution(unittest.TestCase):
             'resolve_targets': {'return_value': {'vela': {}}},
             'stop_user': {'return_value': None}, 'reset_profile': {}, 'wait_session': {'return_value': {}},
             'verify_session': {}, 'apply_conditions': {'return_value': {'status': 'passed'}},
-            'verify_conditions': {}, 'run_probe': {'return_value': {'status': 'complete'}},
+            'verify_conditions': {},
             'observe_session': {},
             'preserve_session_log': {}, 'os.chown': {}, 'trusted': {},
             'require_current_home_isolation': {},
@@ -447,9 +493,29 @@ class Execution(unittest.TestCase):
             for name, opts in controls.items():
                 stack.enter_context(patch('vela_bench.pilot.' + name, **opts))
             stack.enter_context(patch('vela_bench.pilot.run_input', input_call))
-            worker(SimpleNamespace(run=Mock(return_value=SimpleNamespace(stdout=''))), self.layout)
+            stack.enter_context(patch('vela_bench.diagnostics.stop_instrument'))
+            worker(SimpleNamespace(run=run), self.layout)
             guard.start.assert_called_once()
             guard.close.assert_called_once()
+        return input_call
+
+    def test_worker_rejects_one_wrong_refresh_before_successful_teardown(self):
+        source = self.worker_fixture()
+        self.run_worker_controls(source, bad_refresh=True)
+        state = read_json(source / 'state.json')
+        self.assertEqual(state['result'], 'failed')
+        self.assertEqual(state['lifecycle_result'], 'passed')
+        self.assertIn('fixed refresh', state['error'])
+        self.assertEqual(read_json(source / 'block-workload.json')['status'], 'failed')
+        failed = read_json(source / 'vela-baseline.json')
+        self.assertEqual(failed['status'], 'failed')
+        self.assertNotIn('metrics', failed)
+        self.assertTrue((source / 'vela-baseline.jsonl').is_file())
+        self.assertEqual(read_json(source / 'vela-client-delay.json')['status'], 'complete')
+
+    def test_worker_receipt_is_published_only_after_full_fixed_controls(self):
+        source = self.worker_fixture()
+        input_call = self.run_worker_controls(source)
         receipt = read_json(source / 'block-workload.json')
         self.assertEqual(receipt['status'], 'passed')
         self.assertEqual(receipt['block']['id'], 'motion-vela-r1')
@@ -513,6 +579,23 @@ class ExerciseCLI(unittest.TestCase):
         self.assertEqual([command[i + 1] for i, x in enumerate(command) if x == "--phase"], ["motion", "overhead"])
         self.assertEqual([command[i + 1] for i, x in enumerate(command) if x == "--target"], ["vela"])
         export.assert_called_once()
+
+    def test_foreground_launcher_waits_for_child_cleanup_and_restores_ctrl_c(self):
+        from vela_bench.cli import _call_launcher, SAFE_ENV
+        command = ["/usr/bin/python3", "-I", "/fixture/launcher", "recover"]
+        original = signal.getsignal(signal.SIGINT)
+        def run(argv, **kwargs):
+            self.assertEqual(argv, command)
+            self.assertEqual(kwargs, {"env": SAFE_ENV, "stdout": None})
+            signal.raise_signal(signal.SIGINT)
+            return 130
+        with patch("vela_bench.cli.subprocess.call", side_effect=run):
+            self.assertEqual(_call_launcher(command), 130)
+        self.assertEqual(signal.getsignal(signal.SIGINT), original)
+        with (patch("vela_bench.cli.subprocess.call", side_effect=OSError("launcher failed")),
+              self.assertRaisesRegex(OSError, "launcher failed")):
+            _call_launcher(command)
+        self.assertEqual(signal.getsignal(signal.SIGINT), original)
 
     def test_exercise_does_not_bypass_missing_target_check(self):
         with (

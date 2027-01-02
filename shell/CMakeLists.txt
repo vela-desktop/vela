@@ -34,6 +34,7 @@ target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client vela-batte
 vela_add_model(vela-compositor-connection compositorconnection Qt6::Network)
 vela_add_model(vela-brightness-model brightness vela-compositor-connection)
 vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
+vela_add_model(vela-window-previews windowpreviews Qt6::Quick)
 
 add_library(vela-battery STATIC
     src/batteryalerts.cpp src/batteryalerts.h
@@ -58,6 +59,7 @@ vela_add_model(vela-sleep-guard sleepguard Qt6::DBus vela-compositor-connection)
 vela_add_model(vela-power-policy powerpolicy Qt6::Core)
 vela_add_model(vela-power-controller powercontroller vela-power-policy vela-sleep-guard
     vela-battery vela-sandbox vela-portal-probe)
+vela_add_model(vela-file-actions fileactions vela-removal vela-process Qt6::Gui)
 vela_add_model(vela-file-properties fileproperties vela-removal vela-dates Qt6::Gui)
 vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
 vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
@@ -75,7 +77,7 @@ target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notifica
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
     vela-tray vela-media-keys vela-sleep-guard vela-battery-notices vela-search-results
-    vela-power-controller vela-portal-probe vela-file-properties
+    vela-power-controller vela-portal-probe vela-file-actions vela-file-properties
     vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
     vela-sound-keys vela-bluetooth-prompts vela-update-notices)
 
@@ -90,8 +92,6 @@ qt_add_executable(vela-shell
     src/snip.h
     src/shortcutrunner.cpp
     src/shortcutrunner.h
-    src/fileactions.cpp
-    src/fileactions.h
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
@@ -153,11 +153,14 @@ target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES
     qml/WindowIcon.qml
+    qml/WindowPreviews.qml
+    qml/WindowThumbnail.qml
     qml/Taskbar.qml
     qml/TaskbarArea.qml
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
     qml/StartMenu.qml
+    qml/StartFooter.qml
     qml/GlassEdge.qml
     qml/startkeys.js
     qml/AppTile.qml
@@ -170,11 +173,8 @@ set(VELA_QML_FILES
     qml/NotificationPopups.qml
     qml/NotificationToast.qml
     qml/Menus.qml
-    qml/menufilter.js
     qml/Styles.qml
     qml/ContextMenu.qml
-    qml/MenuPanel.qml
-    qml/MenuStack.qml
     qml/MenuTextField.qml
     qml/MenuTextBox.qml
     qml/TextMenu.qml
@@ -189,15 +189,23 @@ set(VELA_QML_FILES
     qml/BluetoothDialog.qml
     qml/BluetoothDevices.qml
     qml/SourceChooser.qml
+    qml/DialogWindow.qml
+    qml/DialogForm.qml
+    qml/PropertiesWindow.qml
     qml/PropertiesDialog.qml
     qml/CheckBox.qml
     qml/QuickSettings.qml
+    qml/WifiDraft.qml
+    qml/WifiKey.qml
+    qml/QuickToggle.qml
     qml/QsTile.qml
     qml/QuickSettingsTile.qml
     qml/NotificationCenter.qml
     qml/SmallButton.qml
     qml/NotificationList.qml
+    qml/FullPanel.qml
     qml/TaskView.qml
+    qml/DesktopActions.qml
     qml/CapsLockOsd.qml
     qml/DesktopOsd.qml
     qml/VolumeOsd.qml
@@ -207,6 +215,7 @@ set(VELA_QML_FILES
     qml/TrayIcon.qml
     qml/TrayOverflow.qml
     qml/TaskbarTooltip.qml
+    qml/FileDialogsWindow.qml
     qml/FileDialogs.qml
     qml/ClipboardPanel.qml
     qml/ClipboardList.qml
@@ -230,7 +239,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE
-    vela-window-icons
+    vela-window-icons vela-window-previews
     ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
@@ -345,6 +354,10 @@ if(VELA_BUILD_TOOLS)
     vela_qt_unit(vela-open-with-test shell-open-with
         SOURCES tests/open_with.cpp src/desktopexec.h src/listdiff.h src/mimeapps.h INCLUDES src LIBRARIES vela-apps)
 
+    vela_qt_unit(vela-window-previews-test shell-window-previews SOURCES tests/windowpreviews_test.cpp
+        INCLUDES src LIBRARIES vela-window-previews)
+    target_compile_definitions(vela-window-previews-test PRIVATE PREVIEW_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+
     vela_qt_unit(vela-listdiff-test shell-listdiff SOURCES tests/listdiff.cpp src/listdiff.h INCLUDES src
         LIBRARIES Qt6::Core)
 
@@ -374,6 +387,7 @@ if(VELA_BUILD_TOOLS)
         THEMES_DIR="${PROJECT_SOURCE_DIR}/themes"
         THEME_QML="${PROJECT_SOURCE_DIR}/common/controls/Theme.qml"
         STYLES_QML="${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml"
+        WINDOW_MATERIAL_H="${PROJECT_SOURCE_DIR}/common/src/windowmaterial.h"
         THEMEFILE_CPP="${PROJECT_SOURCE_DIR}/common/src/themefile.cpp")
     target_compile_options(vela-themefile-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-themefile-test PRIVATE vela-themefile vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)
@@ -418,7 +432,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_link_libraries(vela-taskbar-test PRIVATE vela-accessible-probe vela-shell-config vela-controls vela-controlsplugin
-        vela-window-icons Qt6::QuickTest)
+        vela-window-icons vela-tray Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
     set(taskbar_fakes ${PROJECT_SOURCE_DIR}/tests/taskbar/Styles.qml ${PROJECT_SOURCE_DIR}/tests/taskbar/Menus.qml)
@@ -431,7 +445,8 @@ if(VELA_BUILD_TOOLS)
         QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
         qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
-        qml/SnapAssist.qml qml/PreviewHeading.qml qml/WindowIcon.qml ${taskbar_fakes})
+        qml/FullPanel.qml qml/SnapAssist.qml qml/PreviewHeading.qml qml/WindowIcon.qml
+        qml/WindowPreviews.qml qml/WindowThumbnail.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)
     vela_add_qt_test(NAME shell-taskbar-no-effects COMMAND vela-taskbar-test TIMEOUT 60
         ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
@@ -495,12 +510,13 @@ if(VELA_BUILD_TOOLS)
         INCLUDES ${PROJECT_SOURCE_DIR}/common/audio LIBRARIES Qt6::Core)
 
     vela_qt_unit(vela-service-models-test shell-service-models SOURCES tests/service_models.cpp src/asyncprocess.h
-        INCLUDES src LIBRARIES vela-network OPTIONS TIMEOUT 90)
+        INCLUDES src LIBRARIES vela-network vela-file-actions OPTIONS TIMEOUT 90)
 
     # Switches backed by NetworkManager move at once and come back if the
-    # service fails (src/requested.h), against a fake on a private bus.
+    # service fails (common/src/requested.h), against a fake on a private bus.
     vela_qt_unit(vela-requested-switches-test shell-requested-switches
-        SOURCES tests/requested_switches.cpp src/requested.h INCLUDES src ${PROJECT_SOURCE_DIR}/common/src
+        SOURCES tests/requested_switches.cpp ${PROJECT_SOURCE_DIR}/common/src/requested.h
+        INCLUDES src ${PROJECT_SOURCE_DIR}/common/src
         LIBRARIES vela-system-status OPTIONS TIMEOUT 60)
 
     # Do not disturb by itself while the screen is shared (docs/screen-sharing.md §7).
@@ -569,7 +585,7 @@ if(VELA_BUILD_TOOLS)
 endif()
 
 vela_add_translations(vela-shell i18n
-    SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui
+    SOURCE_TARGETS vela-settings-catalog vela-shell vela-controls vela-bluetooth-client vela-bluetooth-ui
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard

@@ -8,6 +8,8 @@ import Vela.Controls
 Item {
     id: files
     property var tab
+    property bool chooser: false
+    readonly property var hostWindow: Window.window
     property var operations: null
     property var model: tab.model
     property Item renameTarget
@@ -33,7 +35,7 @@ Item {
         tab: files.tab
         scroller: files.bar
         scrollStep: files.itemWidth ? 24 : 18
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: files.chooser ? Qt.LeftButton : Qt.LeftButton | Qt.RightButton
         rowsIn: (left, top, right, bottom) => {
             const first = Math.max(0, Math.floor(top / files.itemHeight))
             const last = Math.floor(bottom / files.itemHeight)
@@ -60,12 +62,12 @@ Item {
     }
 
     // Files dropped in the folder's space.
-    FileDropArea {
-        enabled: !!files.operations
+    DropArea {
+        enabled: !files.chooser && !!files.operations
         anchors.fill: files.viewport
         z: -2
-        onFilesEntered: drag => { if (!files.tab.writable) drag.accepted = false }
-        onFilesDropped: drop => {
+        onEntered: drag => { if (!drag.hasUrls || !files.tab.writable) drag.accepted = false }
+        onDropped: drop => {
             const act = files.operations.dropActionFromModifiers()
             files.tab.dropHere(drop.urls.map(u => u.toString()), act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)

@@ -5,6 +5,7 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QVariantList>
 
 // Network & internet, with NetworkManager (nmcli): active connections with
@@ -56,16 +57,21 @@ signals:
     void connectResultChanged();
 
 private:
+    void refreshDevices();
     void readDevices(const QByteArray& output, quint64 revision);
     void finishDevices(quint64 revision);
-    void readWifi(const QByteArray& output);
+    static QVariantList readWifi(const QByteArray& output);
+    void publishWifi(QVariantList networks);
+    void startScan();
     void refreshAfterAction();
 
     bool m_available = false;
     QVariantList m_devices;
     QVariantList m_wifi;
-    QStringList m_known; // names of the saved connections
+    QSet<QString> m_known; // names of the saved connections
     bool m_scanning = false;
+    bool m_scanPending = false;
+    quint64 m_scanRevision = 0;
     QString m_connectResult;
     QString m_passwordRequiredSsid;
     bool m_detailsRequested = false;

@@ -19,6 +19,7 @@
 #include <QQuickWindow>
 #include <QTest>
 #include <QSaveFile>
+#include <QTranslator>
 #include <QDir>
 #include <QEvent>
 #include <QDragEnterEvent>
@@ -392,6 +393,8 @@ class Setup : public QObject {
 public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
+        m_engine = engine;
+        engine->rootContext()->setContextProperty(QStringLiteral("Languages"), this);
         QCoreApplication::setOrganizationName(QStringLiteral("VelaTest"));
         vela::controls::install(*engine, Appearance::Mode::Apps);
         engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
@@ -412,6 +415,19 @@ public slots:
         fake->setParent(engine);
         engine->rootContext()->setContextProperty(QStringLiteral("Places"), fake);
     }
+    bool italian(bool enable)
+    {
+        if (enable) {
+            if (!m_italian.load(QStringLiteral(VELA_TEST_FILES_IT))
+                || !QCoreApplication::installTranslator(&m_italian)) {
+                return false;
+            }
+        } else {
+            QCoreApplication::removeTranslator(&m_italian);
+        }
+        m_engine->retranslate();
+        return true;
+    }
 
     // Every test file's view is gone, the application is still here. Since Qt
     // 6.12.1 the delegates a destroyed view kept for reuse (reuseItems) are
@@ -422,6 +438,8 @@ public slots:
     void cleanupTestCase() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
 
 private:
+    QQmlEngine* m_engine = nullptr;
+    QTranslator m_italian;
     TestTransferOps m_ops;
     TestServiceMenus m_serviceMenus;
 };
@@ -477,10 +495,6 @@ int main(int argc, char** argv)
 #endif
 
     qmlRegisterType<FolderModel>("Vela.Files.Backend", 1, 0, "FolderModel");
-    // Tests load Main.qml from the source directory. The application
-    // packages the shared shell menu alongside it in the QML module.
-    qmlRegisterType(QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/../../shell/qml/MenuStack.qml")),
-        "Vela.Controls", 1, 0, "MenuStack");
     Setup setup;
     vela::rendering::configureApplication();
     return quick_test_main_with_setup(argc, argv, "files-views", QUICK_TEST_SOURCE_DIR, &setup);

@@ -19,9 +19,12 @@ FolderView {
     readonly property bool searching: model.search !== ""
 
     // The columns: resizable widths (remembered when a window Settings host exists).
-    property real nameWidth: (tab && tab.win && tab.win.colNameWidth > 0) ? tab.win.colNameWidth : Math.max(220, width * 0.38)
+    // Fit the compact dialog without changing a Files window's saved
+    // columns. Keep explicit resizes and the search location scrollable.
+    property real nameWidth: chooser ? Math.max(172, Math.floor(width) - 32 - dateWidth - typeWidth - sizeWidth)
+        : (tab && tab.win && tab.win.colNameWidth > 0) ? tab.win.colNameWidth : Math.max(220, width * 0.38)
     property real dateWidth: (tab && tab.win) ? tab.win.colDateWidth : 160
-    property real typeWidth: (tab && tab.win) ? tab.win.colTypeWidth : 170
+    property real typeWidth: chooser ? Math.max(112, Math.min(170, width - 494)) : (tab && tab.win) ? tab.win.colTypeWidth : 170
     property real sizeWidth: (tab && tab.win) ? tab.win.colSizeWidth : 100
     property real pathWidth: (tab && tab.win) ? tab.win.colPathWidth : 260
     // Which columns, without their widths: a new array here makes the
@@ -91,11 +94,31 @@ FolderView {
             model: details.columns
             delegate: Item {
                 id: column
+                objectName: "fileColumn:" + modelData.key
                 required property var modelData
                 required property int index
                 x: details.columnX(index)
                 width: details.columnWidth(modelData.key)
                 height: columnHeaders.height
+                activeFocusOnTab: modelData.key >= 0
+                Accessible.role: modelData.key >= 0 ? Accessible.Button : Accessible.ColumnHeader
+                Accessible.name: modelData.title
+                Accessible.description: details.model.sortColumn !== modelData.key ? ""
+                    : details.model.sortDescending ? qsTr("Sorted descending") : qsTr("Sorted ascending")
+                Accessible.onPressAction: sort()
+                function sort() {
+                    if (modelData.key >= 0 && enabled && visible && !details.hostWindow?.inputBlocked)
+                        details.model.sortBy(modelData.key, details.model.sortColumn === modelData.key && !details.model.sortDescending)
+                }
+                onActiveFocusChanged: {
+                    if (!activeFocus) return
+                    if (x < 4) details.scrollHorizontalBy(x - 4)
+                    else if (x + width > details.width - 4) details.scrollHorizontalBy(x + width - details.width + 4)
+                }
+                Keys.onReturnPressed: event => { if (!event.isAutoRepeat) sort() }
+                Keys.onEnterPressed: event => { if (!event.isAutoRepeat) sort() }
+                Keys.onSpacePressed: event => { if (!event.isAutoRepeat) sort() }
+                FocusRing { visible: column.activeFocus; anchors.margins: 1; z: 2 }
                 // The border's handle reaches into the next column: above it.
                 z: details.columns.length - index
                 Fill {
@@ -103,19 +126,19 @@ FolderView {
                     radius: Theme.radius
                     color: headerMouse.containsMouse && column.modelData.key >= 0 ? Theme.hoverLayer : Theme.restLayer
                 }
-                CaptionText {
+                RoleText {
+                    role: RoleText.Caption
                     x: 8
                     width: parent.width - 28
                     anchors.verticalCenter: parent.verticalCenter
                     text: column.modelData.title
                     elide: Text.ElideRight
                 }
-                Text {
+                RoleText {
+                    role: RoleText.Indicator
                     visible: details.model.sortColumn === column.modelData.key
                     anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
                     text: details.model.sortDescending ? "⌄" : "⌃"
-                    color: Theme.textSecondary
-                    font.pixelSize: 11
                     topPadding: details.model.sortDescending ? -4 : 4
                 }
                 MouseArea {
@@ -123,8 +146,7 @@ FolderView {
                     anchors.fill: parent
                     hoverEnabled: true
                     enabled: column.modelData.key >= 0
-                    onClicked: details.model.sortBy(column.modelData.key,
-                        details.model.sortColumn === column.modelData.key ? !details.model.sortDescending : false)
+                    onClicked: column.sort()
                 }
                 // The right border: drag to widen.
                 Rectangle {
@@ -168,32 +190,28 @@ FolderView {
         delegate: FileDelegate {
             id: row
             folder: details
-            required property string modifiedText
-            required property string type
-            required property string sizeText
-            required property string location
             required property string originalLocation
             width: list.width - 8
             // A recycled row takes its new file's state at once.
-            ListView.onPooled: animated = false
-            ListView.onReused: animated = true
+            ListView.onPooled: { pooled = true; animated = false }
+            ListView.onReused: { pooled = false; animated = true }
 
             icon.x: details.columnX(0) + 4
             icon.anchors.verticalCenter: row.verticalCenter
             icon.size: 16
-            BodyText {
+            RoleText {
                 visible: !row.editing
                 x: details.columnX(0) + 30
                 width: details.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
-                textFormat: Text.PlainText
                 opacity: row.isCut ? 0.6 : 1
                 elide: Text.ElideRight
             }
             Repeater {
                 model: details.columns.slice(1)
-                delegate: Text {
+                delegate: RoleText {
+                    role: RoleText.Detail
                     required property var modelData
                     required property int index
                     x: details.columnX(index + 1) + 8
@@ -203,26 +221,22 @@ FolderView {
                         : modelData.key === 3 ? row.sizeText
                         : details.tab.isTrash ? row.originalLocation : row.location
                     horizontalAlignment: modelData.key === 3 ? Text.AlignRight : Text.AlignLeft
-                    color: Theme.textSecondary
-                    font.pixelSize: Theme.fontCaption + 1
                     elide: modelData.key === -1 ? Text.ElideMiddle : Text.ElideRight
                 }
             }
         }
+    }
 
-        BodyText {
-            visible: details.model.count === 0 && !details.model.loading
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            text: details.searching ? qsTr("No items match your search.") : details.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
-            color: Theme.textSecondary
-        }
+    FolderStatus {
+        folder: details.model
+        tab: details.tab
+        anchors { left: list.left; right: list.right; top: list.top; margins: Theme.pageInset }
     }
 
     TouchScroll {
         id: touchScroll
         viewport: list
-        enabled: !details.tab.quickPeekVisible
+        enabled: details.chooser || !details.tab.quickPeekVisible
         bars: [scrollBar, hScrollBar]
         onSideways: distance => details.scrollHorizontalBy(distance)
     }

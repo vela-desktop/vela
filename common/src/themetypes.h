@@ -21,6 +21,9 @@ struct LayerInfo {
     const char* directory; // under themes/, "" for the theme
 };
 
+// The theme when vela.conf names none: Vela Official.
+QString defaultTheme();
+
 // The chosen names in a vela.conf, by layer: "" where none, but the theme
 // (defaultTheme()); the last line wins if a key is there twice (like the
 // compositor).
@@ -60,6 +63,11 @@ struct Resolved {
     QStringList files;
     QList<Problem> problems;
 
+    // Keep an unreadable parent separate from the files that contributed
+    // tokens. A live consumer must be able to follow its repair too.
+    QString unreadable;
+
+    bool complete() const;
     bool operator==(const Resolved&) const = default;
 };
 
@@ -108,6 +116,10 @@ struct Loaded {
         }
         return all;
     }
+    // A configured package must be present in full. Vela Official also
+    // works from the controls' built-in defaults in a standalone build.
+    bool complete(const Choice& choice) const;
+    QStringList watchedFiles() const;
     bool operator==(const Loaded&) const = default;
 };
 

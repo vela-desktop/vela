@@ -330,6 +330,16 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-compositor-alloc-count PRIVATE -Wall -Wextra -Werror)
     set_target_properties(vela-compositor-alloc-count PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 
+    # Change the availability of the display protocols over a private pipe
+    # without adding switches or IPC to an installed compositor.
+    add_executable(vela-compositor-surface-changes tests/surface_changes.c ${VELA_PROTOCOL_HEADERS})
+    target_link_libraries(vela-compositor-surface-changes PRIVATE vela-compositor-objects)
+    target_include_directories(vela-compositor-surface-changes PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-compositor-surface-changes PRIVATE WLR_USE_UNSTABLE)
+    target_link_options(vela-compositor-surface-changes PRIVATE -Wl,--wrap=wl_global_create -Wl,--wrap=wlr_seat_create)
+    target_compile_options(vela-compositor-surface-changes PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-compositor-surface-changes PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+
     # Each C fixture has one entry point and one CTest registration. CORE
     # fixtures use the production archive and its compiler defaults. Standalone
     # tests use C17 (ISO disables extensions) and select their own dependencies.

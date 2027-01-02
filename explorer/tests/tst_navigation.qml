@@ -33,7 +33,11 @@ Item {
         property var asked: []
         property QtObject menus: QtObject {
             property var opened: []
-            function open(entries, x, y) { opened = opened.concat([entries]) }
+            property bool keyboard: false
+            function open(entries, x, y, options) {
+                opened = opened.concat([entries])
+                keyboard = !!options?.keyboard
+            }
         }
         function ask(what) { asked = asked.concat([what]) }
         function navigate(location) { ask("navigate " + location) }
@@ -105,12 +109,12 @@ Item {
         function test_the_place_in_use() {
             const docs = place("/home/ada/Documents")
             compare(docs.height, 32)
-            compare(docs.radius, Theme.radius)
+            compare(docs.radius, Theme.expressive ? 16 : Theme.radius)
             tryVerify(() => Colors.same(docs.color, Theme.selection), 5000)
-            verify(findChild(docs, "selectionBar").visible)
+            compare(findChild(docs, "selectionBar").visible, !Theme.expressive)
             verify(Colors.same(findChild(docs, "selectionBar").color, Theme.accentFill))
-            compare(findChild(docs, "label").font.weight, Font.Normal)
-            verify(Colors.same(findChild(docs, "label").color, Theme.text))
+            compare(findChild(docs, "label").font.weight, Theme.expressive ? Theme.weightLabel : Font.Normal)
+            verify(Colors.same(findChild(docs, "label").color, Theme.expressive ? Theme.secondaryContainerText : Theme.text))
             verify(!findChild(place("home:"), "selectionBar").visible)
         }
 
@@ -124,6 +128,90 @@ Item {
             compare(navigated.signalArguments[0][0], "home:")
             mouseClick(place("/home/ada/Pictures"), 60, 16, Qt.MiddleButton)
             compare(newTab.signalArguments[0][0], "/home/ada/Pictures")
+        }
+
+        function test_touch_context_on_release() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            wait(Qt.styleHints.mousePressAndHoldInterval + 150)
+            compare(menu.count, 0)
+            verify(!docs.hovered)
+            finger.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 0)
+            compare(menu.signalArguments[0][0].map(e => e.text).indexOf("&Open"), 0)
+            wait(40)
+            verify(!docs.hovered)
+            finger.press(0, docs, 60, 16).commit()
+            finger.release(0, docs, 60, 16).commit()
+            compare(menu.count, 1)
+            compare(navigated.count, 1)
+            tryVerify(() => !docs.touch.touching)
+            mouseMove(docs, 70, 18)
+            tryVerify(() => docs.hovered)
+            mouseMove(root, 890, 590)
+            tryVerify(() => !docs.hovered)
+        }
+
+        function test_keyboard_during_touch() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            try {
+                finger.move(0, docs, 108, 16).commit()
+                tryVerify(() => docs.touch.touching && docs.touch.moved)
+                docs.forceActiveFocus(Qt.TabFocusReason)
+                keyClick(Qt.Key_Return)
+                compare(navigated.count, 1)
+                docs.Accessible.pressAction()
+                compare(navigated.count, 2)
+                keyClick(Qt.Key_Space)
+                compare(navigated.count, 3)
+            } finally {
+                finger.release(0, docs, 108, 16).commit()
+            }
+            compare(navigated.count, 3)
+            compare(menu.count, 0)
+        }
+
+        function test_flick_cancels_context() {
+            const docs = place("/home/ada/Documents")
+            const finger = touchEvent(docs)
+            finger.press(0, docs, 60, 16).commit()
+            wait(Qt.styleHints.mousePressAndHoldInterval + 150)
+            finger.move(0, docs, 64, 66).commit()
+            finger.release(0, docs, 64, 88).commit()
+            compare(menu.count, 0)
+            compare(navigated.count, 0)
+            verify(!docs.pressed)
+        }
+
+        function test_the_chooser_only_opens_a_drive_on_activation() {
+            pane.chooser = true
+            try {
+                const usb = place("")
+                verify(usb)
+                const finger = touchEvent(usb)
+                finger.press(0, usb, 60, 16).commit()
+                wait(600)
+                finger.release(0, usb, 60, 16).commit()
+                wait(32)
+                mouseClick(usb, 60, 16, Qt.MiddleButton)
+                mouseClick(usb, 60, 16, Qt.RightButton)
+                compare(volume.count, 0)
+                compare(volumeNewTab.count, 0)
+                compare(menu.count, 0)
+                finger.press(0, usb, 60, 16).commit()
+                finger.release(0, usb, 60, 16).commit()
+                compare(volume.count, 1)
+                mouseClick(usb, 60, 16)
+                compare(volume.count, 2)
+                compare(volume.signalArguments[0][0], "usb-1")
+                compare(navigated.count, 0)
+            } finally {
+                pane.chooser = false
+            }
         }
 
         function test_an_unmounted_drive_is_mounted() {
@@ -146,6 +234,25 @@ Item {
             compare(newTab.count, 0)
         }
 
+        function test_keyboard_menu_keeps_its_volume() {
+            const before = Places.drives
+            const item = place("")
+            verify(item)
+            item.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_F10, Qt.ShiftModifier)
+            compare(menu.count, 1)
+            const open = menu.signalArguments[0][0][0]
+            verify(menu.signalArguments[0][3])
+            Places.drives = [before[1], before[0]]
+            tryVerify(() => place("")?.activeFocus)
+            verify(open.enabled)
+            open.action()
+            compare(volume.count, 1)
+            compare(volume.signalArguments[0][0], "usb-1")
+            Places.drives = [before[0]]
+            compare(open.enabled, false)
+            Places.drives = before
+        }
         function test_hold_a_place() {
             const docs = place("/home/ada/Documents")
             const f = touchEvent(docs)
@@ -239,6 +346,25 @@ Item {
             compare(bar.crumbs.map(c => c.label), ["Home"])
         }
 
+        function test_open_subfolders_from_the_path() {
+            const docs = findChild(bar, "crumb1")
+            const arrow = findChild(bar, "branch1")
+            docs.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Down)
+            compare(tab.menus.opened.length, 1)
+            verify(tab.menus.keyboard)
+            verify(docs.activeFocus)
+            tab.menus.opened[0][0].action()
+            compare(tab.asked, ["navigate /home/ada/Documents/a"])
+            mouseClick(arrow)
+            compare(tab.menus.opened.length, 2)
+            verify(!tab.menus.keyboard)
+            arrow.forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Space)
+            compare(tab.menus.opened.length, 3)
+            verify(tab.menus.keyboard)
+        }
+
         function test_a_piece_goes_there() {
             const docs = findChild(bar, "crumb1")
             tryVerify(() => Colors.same(docs.color, Theme.restLayer), 5000)
@@ -252,15 +378,16 @@ Item {
 
         function test_the_field_look_and_editing() {
             const field = findChild(bar, "addressField")
-            compare(field.radius, Theme.radius)
-            compare(field.border.width, 1)
+            compare(field.radius, Theme.expressive ? 16 : Theme.radius)
+            compare(field.border.width, Theme.expressive ? 0 : 1)
             verify(Colors.same(field.border.color, Theme.controlStroke))
             tryVerify(() => Colors.same(field.color, Theme.control), 5000)
             bar.focusAddress()
             verify(bar.editing)
             const editor = findChild(bar, "addressEditor")
             compare(editor.text, "/home/ada/Documents/Notes")
-            verify(Colors.same(field.border.color, Theme.accent))
+            compare(field.border.width, Theme.expressive ? 2 : 1)
+            verify(Colors.same(field.border.color, Theme.expressive ? Theme.primary : Theme.accent))
             tryVerify(() => Colors.same(field.color, Theme.field), 5000)
             editor.text = "/srv"
             keyClick(Qt.Key_Return)
@@ -276,14 +403,30 @@ Item {
             compare(tab.asked[3], "focusView")
         }
 
+        function test_visiting_an_address_in_the_same_folder() {
+            const input = findChild(bar, "searchInput")
+            bar.focusSearch()
+            keyClick(Qt.Key_X)
+            keyClick(Qt.Key_Return)
+            compare(tab.asked, ["search x"])
+            bar.resetSearch()
+            compare(input.text, "")
+            keyClick(Qt.Key_Y)
+            bar.resetSearch()
+            wait(420)
+            compare(input.text, "")
+            compare(tab.asked, ["search x"])
+        }
+
         function test_the_search_box() {
             const box = findChild(bar, "searchBox")
             const input = findChild(bar, "searchInput")
-            compare(box.radius, Theme.radius)
-            compare(box.border.width, 1)
+            compare(box.radius, Theme.expressive ? 16 : Theme.radius)
+            compare(box.border.width, Theme.expressive ? 0 : 1)
             mouseClick(box, 20, 16)
             verify(input.activeFocus)
-            verify(Colors.same(box.border.color, Theme.accent))
+            compare(box.border.width, Theme.expressive ? 2 : 1)
+            verify(Colors.same(box.border.color, Theme.expressive ? Theme.primary : Theme.accent))
             keyClick(Qt.Key_A)
             keyClick(Qt.Key_Return)
             compare(tab.asked, ["search a"])
@@ -316,10 +459,10 @@ Item {
 
         function test_the_files_layer() {
             verify(Colors.same(layer.color, Theme.layer))
-            compare(layer.topLeftRadius, Theme.radiusOverlay)
-            compare(layer.topRightRadius, Theme.radiusOverlay)
+            compare(layer.topLeftRadius, Theme.expressive ? Theme.shapeLarge : Theme.radiusOverlay)
+            compare(layer.topRightRadius, Theme.expressive ? Theme.shapeLarge : Theme.radiusOverlay)
             compare(layer.bottomLeftRadius, 0)
-            compare(layer.border.width, 1)
+            compare(layer.border.width, Theme.expressive ? 0 : 1)
             verify(Colors.same(layer.border.color, Theme.layerStroke))
         }
     }

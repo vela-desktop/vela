@@ -11,7 +11,8 @@ P0 qualification passed on the initial machine on 2026-10-22, including
 the eight real-TTY calibration, crash and hang blocks with verified
 restoration. P1 exercises and earlier fast subsets of P2, P3 and P4 also
 have physical evidence. That evidence applies only to the versions tested.
-The integrated P5 campaign still needs independent physical qualification.
+An earlier P5 campaign completed 48 blocks with P2 v4, P3 v7 and P4 v10.
+The current P2 v5, P3 v9 and P4 v11 combination needs physical qualification.
 Private development runs cannot supply it.
 
 ## Try the available commands
@@ -210,6 +211,9 @@ The JSON retains raw successful feedback, binary identities, clock metadata,
 counts, flag values, submission-to-presentation and presentation-interval
 distributions, and observed client sleep. Reports revalidate the raw stream
 before using saved statistics. Failed and unexecuted scenarios stay visible.
+For probes declaring `flush-before-logging-v1`, the commit timestamps must
+match when presentation and monotonic time use the same clock. Older
+diagnostics sampled the clocks separately and can still be replayed.
 
 These are **unqualified client protocol diagnostics**, not completed B1/B2
 benchmarks or a desktop ranking. With `--probe` alone there is no input or
@@ -461,7 +465,7 @@ their combined execution and coverage rules.
 ## P2 neutral-client measurements
 
 P2 implementation is complete for its declared client-only scope in
-`p2-neutral-client-v4`: input, animation, paired delayed producers and separate
+`p2-neutral-client-v5`: input, animation, paired delayed producers and separate
 CPU/GPU contention. Native shell/window observations belong to P3; complete
 five-family comparison belongs to P5. Physical qualification of the current method
 is still open, and normal repetitions remain deferred by the operator.
@@ -506,7 +510,23 @@ are exported in `conditions-recovery.json`. This is a recovery measure, not a
 fix for the underlying KWin/amdgpu RA24 format incompatibility; another rejection
 still stops the campaign.
 
-The versioned `p2-neutral-client-v4` workload fixes these samples for both modes:
+P2 v5 requires the native probe to flush each commit before logging.
+If the Wayland socket fills, the probe waits for space within the original
+deadline and retries the pending write without repeating the commit.
+Rebuild all benchmark tools and refresh setup together. The current method
+checks the fixed refresh of physical input, calibration and animation
+feedback and validates each B3 stimulus separately. For delayed producers,
+only commits inside the measured interval contribute to the median. For
+contention, the first and last samples inside each interval must establish
+progress under the specified load. The streams must cover the whole window.
+P2 v5 and P3 v9 also check every adjacent pair of samples per CPU worker
+or serial GPU queue. Completed chunks or jobs and their time counters must
+advance together. Work must fit in the elapsed interval, allowing 1 ms
+for clock skew. When only one GPU job completed, the interval starts at
+its recorded submission. A final repeated GPU reading may leave both
+counters unchanged.
+
+The versioned `p2-neutral-client-v5` workload fixes these samples for both modes:
 
 - Input: five warm-up actions plus 100 measured F24 responses, one outstanding
   action at a time. Save and validate all 105 actions and matching feedback;
@@ -551,6 +571,15 @@ The versioned `p2-neutral-client-v4` workload fixes these samples for both modes
 - **CPU contention:** a fresh input/animation control, then the same tests while
   one integer worker runs on each allowed CPU, capped at 32 workers. Each worker
   records its pinned CPU, PID, work counters and kernel CPU time every 500 ms.
+  P2 v5 and P3 v9 require `cpu-clock-bracket-v2` before takeover. Each
+  single-threaded worker reads `CLOCK_THREAD_CPUTIME_ID`. With a finite CPU
+  time limit the process clock can advance in scheduler ticks, making a
+  short final interval look idle or overloaded. The helper records
+  `monotonic_ns` before the thread clock read and `observed_monotonic_ns`
+  after it. Both timestamps must fit inside the stimulus for a sample to
+  count toward its load. The elapsed time runs from the first sample's
+  earliest timestamp to the last sample's latest timestamp. Rebuild
+  `vela-bench-cpuload` and refresh setup before collecting new data.
   The audit requires all workers to cover the measured window and achieve at
   least 25% CPU time per sampled wall interval. The V4 audit also checks for
   sustained work within the measured window. EOF must stop and reap them all.
@@ -642,12 +671,15 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v7`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v9`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
+V9 schedules pointer steps independently of capture and verifies each load
+during the individual action. When capture misses the trajectory,
+[verified endpoints can establish displacement without timing](desktop-observation.md#when-capture-misses-the-trajectory).
 V7 follows native Qt events and waits for the first client flush. V6 added
 launcher focus checks and scene continuity during observed loads.
 V5 validates scene corners with a per-channel tolerance and restricts
@@ -706,10 +738,11 @@ backend is silently selected.
 The motion block uses a native Wayland 640×360 frameless scene with a fixed
 drag strip below its identity marker. A persistent kernel uinput keyboard/absolute pointer presses the
 strip, requests the standard system move, traverses a bounded path and
-releases. Captures must identify the same marker at three or more positions
-and establish at least 80 physical pixels of final displacement. The report
-records positions and observed spacing, not missed refreshes, easing quality
-or frame-by-frame regularity. A missing/rejected move is a failed scenario.
+releases. The same marker must move at least 80 physical pixels and settle
+at the requested destination. Timing requires three or more distinct
+positions. If the captures leave the trajectory unresolved, v9 can accept
+the verified endpoints alone. It then omits response and stability times,
+pauses and repeat counts. A missing or rejected move fails the scenario.
 
 The only capture routes are Vela's calibrated ext-image-copy-capture path and
 Plasma's calibrated KWin ScreenShot2 path. PNGs, request/receipt timestamps,
@@ -791,7 +824,7 @@ for reuse decisions, timing limitations and the P4 implementation order.
 
 ## Measure scaling and session resources (P4)
 
-The fixed `p4-pattern-resources-v10` workloads run through `run` with
+The fixed `p4-pattern-resources-v11` workloads run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -828,12 +861,18 @@ with the same work per block. Drop a phase to run the other alone. Resume
 with the original selection and `--resume RUN_ID`. Changing tools or the
 workload version requires a fresh campaign. The runner measures the installed
 desktop. Building these tools leaves that installation unchanged.
-The reader still recognizes v3 through v9 archives. It rechecks the original
+The reader still recognizes v3 through v10 archives. It rechecks the original
 evidence and rejects summaries that rely on ambiguous energy readings,
 incomplete window transitions or inconsistent process records. Run a fresh
-campaign for the v10 checks that require new evidence.
+campaign for the v11 checks that require new evidence.
 
 ### Scaling
+
+In P4 v11 the native client reports `coordinate-pattern-v2`. When either
+axis exceeds 4,096 pixels, the RGB channels encode the low, middle and
+high bytes of the row-major pixel index. This prevents a repeated strip
+4,096 pixels away from passing equality. The smaller pattern and historical
+v1 checks retain their original per-axis encoding.
 
 `scaling` runs the native Wayland coordinate pattern at 100/125/150/175/200%,
 each opened, snapped left/right, maximized and restored: 25 captures per
@@ -1079,6 +1118,9 @@ automatic restart and adds a required missing-path condition to inhibit fresh
 start jobs. It verifies the typed D-Bus `Conditions` property: `systemctl show`
 can print `Conditions=[unprintable]` even when the condition is loaded. It then
 freezes authentication and checks logind again, including sessions still opening.
+If the session list changes while the worker reads it, the worker discards
+the partial inventory and tries again. After three inconsistent inventories
+it releases the guard and refuses to stop the login manager.
 It queues SIGSTOP before thawing systemd, kills only that verified greeter cgroup
 and stops its unit. The owned runtime mask is loaded after the unit is stopped,
 keeping the active unit resolvable throughout thaw and teardown.
@@ -1096,10 +1138,22 @@ takeover was interrupted. A physical-input monitor failure persists its error
 and immediately terminates the worker through PID 1 recovery, even if a client
 subprocess is blocked. Successful block receipts are published after teardown
 and input-guard release.
-If output recovery has stopped the login manager and greeter release then fails,
-it still attempts to start the initially active login manager. Hardware recovery
-remains failed and the campaign stops; a working login service alone never
-qualifies restoration or permits the next block.
+During the single output recovery restart, a greeter may exit after automatic
+restart is disabled but before the freeze succeeds. Recovery requires systemd
+to confirm an inactive or failed unit before it releases the greeter scopes.
+If systemd reports a stop in progress, the pilot checks again up to five
+times at 100 ms intervals. It never treats a transitional state as stopped.
+It removes the owned inhibitor and checks for new graphical sessions and
+reserved-user processes or runtime state before attempting to restore login.
+This exception applies only to recovery. Takeover still requires a verified freeze.
+
+If the manager exits during setup of the inhibitor, recovery rechecks its
+state after releasing the override. A fallback can restore login only after
+the owned guard has been released. An opening graphical session or a live
+benchmark account blocks the start. If logind itself becomes unreadable,
+only an explicit stop by the pilot permits a last-resort login start.
+The pilot keeps the original failure and any errors releasing the guard.
+Hardware recovery remains failed and the campaign stops even if login returns.
 
 Input acquisition is journaled before any evdev node can be opened. Recovery
 writes an explicit no-acquisition receipt when takeover fails before that point,
@@ -1148,8 +1202,9 @@ then increments the suffix on later resumes. Earlier exports remain available.
 Raw evidence from prior attempts is kept under `attempts/` alongside its records.
 `sudo scripts/vela-bench campaign-report --run-id RUN_ID --output NEW_PARENT`
 re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
-select the latest one. Use `status PATH` and `report PATH` without root to verify
-the plan, journal, hashes and raw evidence for completed blocks. Reports
+select the latest one. Use `status PATH` without root for a read-only check of
+the plan, journal, hashes and raw evidence for completed blocks. Use
+`report PATH` to repeat the checks and replace the generated HTML views. Reports
 distinguish selection completion, instrument qualification and suite coverage.
 
 To remove a completed setup:
@@ -1338,7 +1393,7 @@ The individual coordinator tests use temporary directories and mocked host inven
 
 ```sh
 PYTHONPATH=benchmarks python3 -m unittest discover -s benchmarks/tests -v
-ctest --test-dir build -R '^(benchmark-core|benchmark-probe-cli)$' --output-on-failure
+ctest --test-dir build -R '^(benchmark-core|benchmark-probe-cli|benchmark-probe-flush)$' --output-on-failure
 ctest --test-dir build -R '^functional-benchmark-probe$' --output-on-failure
 ctest --test-dir build -R '^benchmark-plasma-integration$' --output-on-failure
 ```

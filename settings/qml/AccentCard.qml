@@ -19,7 +19,8 @@ import Vela.Controls
 // palette, any other color: the spectrum or its hex code (AccentPicker.qml).
 Card {
     id: card
-    readonly property var themeTokens: { Prefs.visualTheme; Prefs.themesRevision; return Prefs.resolveTheme(Prefs.visualTheme).tokens }
+    property AppliedLook applied: AppliedLook {}
+    readonly property var themeTokens: applied.tokens
     readonly property bool themeDark: "accent" in themeTokens || "dark.accent" in themeTokens
     readonly property bool themeLight: "accent" in themeTokens || "light.accent" in themeTokens
     readonly property bool appsLight: Prefs.light
@@ -37,7 +38,7 @@ Card {
     readonly property string userOrigin: origin(userLight)
     // The one chosen here shows in a mode in use: what enables the palette.
     readonly property bool chosenInUse: shows(appsLight) || shows(shellLight)
-    readonly property string themeName: { Prefs.themesRevision; return Prefs.displayName("", Prefs.visualTheme) || Prefs.visualTheme }
+    readonly property string themeName: applied.title
     // The accent the apps use now: the theme's in their mode, else the one chosen.
     readonly property color inUse: owns(appsLight) ? themeAccent(appsLight)
         : origin(appsLight) === "wallpaper" ? wallpaperColor : Prefs.accent

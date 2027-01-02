@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+include_guard(DIRECTORY)
+
 # Keep each client's generated sources in its own build directory. Each pair
 # must belong to a single target so parallel builds run the scanner only once.
 function(vela_client_sources output scanner directory)

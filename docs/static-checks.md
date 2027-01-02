@@ -24,6 +24,7 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 | `qml-scroll` | [`check-qml-scroll.py`](../scripts/check-qml-scroll.py): every scrolling view has a `WheelScroll` ([visual coherence](visual-coherence.md#613-one-distance-a-notch)) |
 | `qt-private` | [Qt source checks](../scripts/check-qt-private.py) cover private headers, native interfaces, CMake modules, Qt class names and private QML/JavaScript imports. See [Qt import checks](qt-private-api.md) for the linked binaries. |
 | `ruff` | The image's pinned Ruff with the rules in [`ruff.toml`](../ruff.toml) |
+| `shell-updates` | [Known bypasses](../scripts/ci/static/shell-updates.sh) of the shared preview, window notification and selection APIs. The [runtime tests](performance.md#shell-updates) cover operation counts. |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
 | `suppressions` | [Analyzer exceptions](#analyzer-exceptions), instrumentation guards and Memcheck rules against their reviewed scope |
 | `whitespace` | `git diff --check` on the lines changed since the base |

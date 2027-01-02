@@ -29,6 +29,22 @@ Item {
             tryCompare(tip, "visible", false)
         }
 
+        function test_touch_cancels_the_mouse_tip_until_pointer_motion() {
+            control.x = 100
+            control.y = 90
+            mouseMove(control, 5, 6)
+            tryVerify(() => tip.visible)
+            const f = touchEvent(control)
+            f.press(0, control, 7, 9).commit()
+            verify(!tip.visible)
+            f.release(0, control, 7, 9).commit()
+            wait(720)
+            verify(!tip.visible)
+            mouseMove(root, 200, 150)
+            mouseMove(control, 5, 7)
+            tryVerify(() => tip.visible)
+        }
+
         function test_place_data() {
             return [
                 { tag: "middle", x: 180, y: 60, above: false },

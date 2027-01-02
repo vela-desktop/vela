@@ -205,7 +205,7 @@ cannot supply a command line, hardware path or target session.
 Use asynchronous calls. Bind requests to the service owner, device or
 output identity and a request number. On reconnect discard old replies,
 rebuild from a snapshot and re-evaluate once. Follow the
-[requested-state convention](../shell/src/requested.h) for controls.
+[requested-state convention](../common/src/requested.h) for controls.
 Show the requested value immediately, confirm against reported state and
 revert on refusal or timeout. Show the actual state separately while a
 change is pending. A late reply cannot undo a newer choice. Never replay

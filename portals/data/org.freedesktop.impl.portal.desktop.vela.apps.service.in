@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.vela.apps
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/xdg-desktop-portal-vela-apps
+SystemdService=xdg-desktop-portal-vela-apps.service

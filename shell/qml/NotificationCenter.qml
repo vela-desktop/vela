@@ -130,7 +130,7 @@ Window {
                 width: parent.width
                 height: Math.min(root.usableHeight - calendar.height - 60, header.height + Math.max(list.contentHeight, 64) + 24)
                 radius: Styles.notifications.radius
-                color: Styles.notifications.surface
+                color: Theme.panel(root, Styles.notifications.surface)
                 border.width: Styles.notifications.expressive ? 0 : 1 // M3's surfaces have no outline
                 border.color: Theme.stroke
 
@@ -209,7 +209,7 @@ Window {
                 width: parent.width
                 height: calendarContent.height + 32
                 radius: Styles.notifications.radius
-                color: Styles.notifications.surface
+                color: Theme.panel(root, Styles.notifications.surface)
                 border.width: Styles.notifications.expressive ? 0 : 1 // M3's surfaces have no outline
                 border.color: Theme.stroke
 

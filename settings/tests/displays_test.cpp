@@ -576,6 +576,32 @@ private slots:
         QTRY_COMPARE(client->outputs(), before);
         QVERIFY(saved().isEmpty());
     }
+    void reconnectDropsTheOldPreviewAndQueuedCleanup()
+    {
+        start();
+        QTRY_VERIFY(client->available());
+        const auto before = client->outputs();
+        QVERIFY(client->apply("HEADLESS-2", { { "scale", 1.5 } }));
+        QTRY_VERIFY(client->confirming());
+        QSignalSpy finished(client.get(), &Displays::confirmationFinished);
+        failNextFlush = true;
+        client->refresh(); // will disconnect next turn
+        QCOMPARE(injectedFlushFailures, 1);
+        auto* replacement = wl_display_connect(socket.toUtf8().constData());
+        QVERIFY(replacement);
+        client->replaceConnection(replacement);
+        QCOMPARE(finished.size(), 1);
+        QVERIFY(!client->pending());
+        QVERIFY(!client->confirming());
+        QTRY_VERIFY(client->available());
+        QTRY_COMPARE(client->outputs(), before);
+        QVERIFY(client->error().isEmpty());
+        QVERIFY(saved().isEmpty());
+        QCOMPARE(finished.size(), 1);
+        command("add");
+        QTRY_COMPARE(client->outputs().size(), 3);
+    }
+
     void disconnectedClientRestoresImmediately()
     {
         QVERIFY(startReady());

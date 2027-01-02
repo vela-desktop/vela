@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <utility>
 #include "vela/capture.h"
 
 #include <wayland-client.h>
@@ -35,6 +36,7 @@ struct WindowCapture::Job {
     WindowCapture* owner = nullptr;
     QString identifier;
     vela_capture_job* capture = nullptr;
+    quint64 token = 0;
     bool full = false; // the whole image, not the thumbnail
 };
 
@@ -171,7 +173,8 @@ struct CaptureCallbacks {
         auto* self = static_cast<WindowCapture*>(data);
         if (Window* window = self->m_windows.take(handle)) {
             const QString identifier = window->identifier;
-            self->m_thumbnails.remove(window->identifier);
+            self->m_byId.remove(identifier);
+            self->m_previews.forget(identifier);
             delete window;
             emit self->windowClosed(identifier);
         }
@@ -200,8 +203,10 @@ struct CaptureCallbacks {
     }
     static void identifier(void* data, ext_foreign_toplevel_handle_v1* handle, const char* value)
     {
-        if (Window* w = static_cast<WindowCapture*>(data)->m_windows.value(handle)) {
+        auto* self = static_cast<WindowCapture*>(data);
+        if (Window* w = self->m_windows.value(handle)) {
             w->identifier = QString::fromUtf8(value);
+            self->m_byId.insert(w->identifier, w);
         }
     }
     static constexpr ext_foreign_toplevel_handle_v1_listener handleListener {
@@ -220,6 +225,7 @@ struct CaptureCallbacks {
 
 WindowCapture::WindowCapture(QObject* parent)
     : QObject(parent)
+    , m_previews(*this)
 {
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
     if (!wayland || !wayland->display()) {
@@ -232,36 +238,69 @@ WindowCapture::WindowCapture(QObject* parent)
 
 WindowCapture::~WindowCapture()
 {
-    const QList<Job*> jobs = m_jobs; // finishJob removes them from the list
-    for (Job* job : jobs) {
-        finishJob(job, false);
+    for (Job* job : std::as_const(m_jobs)) {
+        vela_capture_end(job->capture);
+        delete job;
     }
     qDeleteAll(m_windows);
 }
 
 QString WindowCapture::title(const QString& identifier) const
 {
-    for (const Window* window : m_windows) {
-        if (window->identifier == identifier) {
-            return window->title;
-        }
-    }
-    return {};
+    const Window* w = m_byId.value(identifier);
+    return w ? w->title : QString();
 }
 
 QString WindowCapture::appId(const QString& identifier) const
 {
-    for (const Window* window : m_windows) {
-        if (window->identifier == identifier) {
-            return window->appId;
-        }
-    }
-    return {};
+    const Window* w = m_byId.value(identifier);
+    return w ? w->appId : QString();
 }
 
-bool WindowCapture::beginCapture(ext_image_capture_source_v1* source, const QString& identifier, bool full)
+QVariantList WindowCapture::windowsById(const QStringList& ids) const
 {
-    auto* job = new Job { this, identifier, nullptr, full };
+    QVariantList out;
+    for (const QString& id : ids) {
+        if (const Window* w = m_byId.value(id)) {
+            out.append(QVariantMap { { QStringLiteral("id"), id }, { QStringLiteral("title"), w->title },
+                { QStringLiteral("appId"), w->appId } });
+        }
+    }
+    return out;
+}
+
+bool WindowCapture::startPreview(quint64 token, const QString& id, bool screen)
+{
+    if (!m_shm || !m_copier) {
+        return false;
+    }
+    ext_image_capture_source_v1* source = nullptr;
+    if (screen && m_outputSources) {
+        const auto screens = QGuiApplication::screens();
+        for (QScreen* output : screens) {
+            if (id == QStringLiteral("screen:") + output->name()) {
+                auto* native = output->nativeInterface<QNativeInterface::QWaylandScreen>();
+                if (native && native->output()) {
+                    source =
+                        ext_output_image_capture_source_manager_v1_create_source(m_outputSources, native->output());
+                }
+                break;
+            }
+        }
+    } else if (!screen && m_sources) {
+        if (const Window* w = m_byId.value(id)) {
+            source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(m_sources, w->handle);
+        }
+    }
+    if (!source) {
+        return false;
+    }
+    return beginCapture(source, { this, {}, nullptr, token });
+}
+
+bool WindowCapture::beginCapture(ext_image_capture_source_v1* source, Job request)
+{
+    auto* job = new Job(std::move(request));
     job->capture = vela_capture_begin(m_shm, m_copier, source, &CaptureCallbacks::captured, job);
     if (!job->capture) {
         if (source) ext_image_capture_source_v1_destroy(source);
@@ -272,22 +311,15 @@ bool WindowCapture::beginCapture(ext_image_capture_source_v1* source, const QStr
     return true;
 }
 
-/** Start asynchronous image captures for matching Alt-Tab window identifiers. */
-void WindowCapture::capture(const QStringList& identifiers)
+void WindowCapture::cancelPreview(quint64 token) noexcept
 {
-    if (!m_shm || !m_sources || !m_copier) {
-        qWarning("vela-shell: the compositor doesn't offer window capture");
-        return;
-    }
-    for (const Window* window : std::as_const(m_windows)) {
-        if (!identifiers.contains(window->identifier)) {
-            continue;
+    for (qsizetype i = 0; i < m_jobs.size(); ++i) {
+        if (m_jobs.at(i)->token == token) {
+            Job* job = m_jobs.takeAt(i);
+            vela_capture_end(job->capture);
+            delete job;
+            return;
         }
-        auto* source = ext_foreign_toplevel_image_capture_source_manager_v1_create_source(m_sources, window->handle);
-        beginCapture(source, window->identifier, false);
-    }
-    if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
-        wl_display_flush(wayland->display());
     }
 }
 
@@ -318,7 +350,8 @@ void WindowCapture::clearFull()
     m_full.clear();
 }
 
-int WindowCapture::queueScreens(bool full)
+/** Queue complete output images for the interactive Snipping Tool. */
+int WindowCapture::captureScreensFull()
 {
     if (!m_shm || !m_outputSources || !m_copier) {
         qWarning("vela-shell: the compositor doesn't offer output capture");
@@ -331,8 +364,10 @@ int WindowCapture::queueScreens(bool full)
             continue;
         }
         auto* source = ext_output_image_capture_source_manager_v1_create_source(m_outputSources, native->output());
-        const QString id = full ? screen->name() : QStringLiteral("screen:") + screen->name();
-        if (beginCapture(source, id, full)) ++count;
+        if (!beginCapture(source, { this, screen->name(), nullptr, 0, true })) {
+            continue;
+        }
+        ++count;
     }
     if (auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
         wl_display_flush(wayland->display());
@@ -346,14 +381,14 @@ void WindowCapture::finishJob(Job* job, bool ok)
     const vela_capture_frame* frame = vela_capture_pixels(job->capture);
     // Capture buffers are in raw orientation. Normalize once before Qt reads
     // thumbnails or the Snipping Tool's full-size images.
+    QImage thumbnail;
     if (ok) {
         QImage full = uprightImage(frame);
         if (!full.isNull()) {
             if (job->full) {
                 m_full.insert(job->identifier, full.convertToFormat(QImage::Format_RGB32));
             } else {
-                m_thumbnails.insert(job->identifier,
-                    full.scaled(thumbnailSize, thumbnailSize, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+                thumbnail = full.scaled(thumbnailSize, thumbnailSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
             }
         } else {
             ok = false;
@@ -363,9 +398,13 @@ void WindowCapture::finishJob(Job* job, bool ok)
     }
     vela_capture_end(job->capture);
     const QString identifier = job->identifier;
+    const quint64 token = job->token;
     const bool wasFull = job->full;
     m_jobs.removeOne(job);
     delete job;
-    if (wasFull) emit screenCaptured(identifier, ok);
-    else if (ok) emit thumbnailReady(identifier);
+    if (wasFull) {
+        emit screenCaptured(identifier, ok);
+    } else {
+        m_previews.complete(token, std::move(thumbnail));
+    }
 }

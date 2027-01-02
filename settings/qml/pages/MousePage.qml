@@ -11,7 +11,7 @@ Page {
     readonly property var prefs: Prefs
 
     CardGroup {
-        ChoiceCard {
+        ChoiceRow {
             icon: "input-mouse"
             title: qsTr("Primary mouse button")
             model: [qsTr("Left"), qsTr("Right")]
@@ -24,12 +24,12 @@ Page {
             value: page.prefs.mouseSpeed
             onReleased: value => page.prefs.mouseSpeed = value
         }
-        SwitchCard {
+        SwitchRow {
             icon: "edit-select"
             title: qsTr("Enhance pointer precision")
             description: qsTr("The pointer goes further when you move the mouse faster (acceleration)")
             checked: page.prefs.mousePrecision
-            onToggled: page.prefs.mousePrecision = checked
+            onRequested: value => page.prefs.mousePrecision = value
         }
     }
 

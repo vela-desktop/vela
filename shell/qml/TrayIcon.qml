@@ -7,6 +7,11 @@ import Vela.Controls
 Item {
     id: root
     required property var entry
+    onEntryChanged: {
+        if (Menus.tooltip?.owner === root && Menus.tooltip.text !== entry.title) {
+            Menus.tooltip = entry.title ? Object.assign({}, Menus.tooltip, { text: entry.title }) : null
+        }
+    }
     property int inset: 0 // above and below; at the sides on a vertical bar
     property bool vertical: false
     // Its middle along the taskbar on the output, for the tooltip: the
@@ -31,7 +36,7 @@ Item {
 
     Accessible.role: Accessible.Button
     Accessible.name: entry.title
-    Accessible.onPressAction: root.invoked(Qt.LeftButton)
+    Accessible.onPressAction: if (visible && enabled) root.invoked(Qt.LeftButton)
 
     Fill {
         anchors {
@@ -119,6 +124,7 @@ Item {
         id: delay
         interval: 500
         onTriggered: {
+            if (!root.entry.title) return
             const window = root.Window.window
             const center = root.centerOnScreen ? root.centerOnScreen()
                 : window.x - window.screen.virtualX + root.mapToItem(null, root.width / 2, 0).x

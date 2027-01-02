@@ -19,17 +19,17 @@ Page {
     }
 
     CardGroup {
-        SwitchCard {
+        SwitchRow {
             icon: "input-touchpad"
             title: qsTranslate("SettingsCatalog", "Touchpad")
             checked: Prefs.touchpad
-            onToggled: Prefs.touchpad = checked
+            onRequested: value => Prefs.touchpad = value
         }
-        SwitchCard {
+        SwitchRow {
             icon: "input-mouse"
             title: qsTr("Leave the touchpad on when a mouse is connected")
             checked: Prefs.touchpadWithMouse
-            onToggled: Prefs.touchpadWithMouse = checked
+            onRequested: value => Prefs.touchpadWithMouse = value
         }
         IntegerCard {
             icon: "transform-move"
@@ -41,14 +41,14 @@ Page {
 
     CardGroup {
         title: qsTr("Taps and scrolling")
-        SwitchCard {
+        SwitchRow {
             icon: "input-touchpad"
             title: qsTr("Tap with a single finger to single-click")
             description: qsTr("Two fingers for a right-click, tap and drag to move things")
             checked: Prefs.touchpadTap
-            onToggled: Prefs.touchpadTap = checked
+            onRequested: value => Prefs.touchpadTap = value
         }
-        ChoiceCard {
+        ChoiceRow {
             icon: "transform-move-vertical"
             title: qsTr("Scrolling direction")
             description: qsTr("With two fingers: moving them down")
@@ -60,7 +60,7 @@ Page {
 
     CardGroup {
         title: qsTr("Gestures")
-        ChoiceCard {
+        ChoiceRow {
             icon: "gesture"
             title: qsTr("Three-finger gestures")
             description: qsTr("Up: Task view; down: the desktop; sideways:")
@@ -68,7 +68,7 @@ Page {
             currentIndex: Math.max(0, page.actions.indexOf(Prefs.threeFingers))
             onChosen: index => Prefs.threeFingers = page.actions[index]
         }
-        ChoiceCard {
+        ChoiceRow {
             icon: "gesture"
             title: qsTr("Four-finger gestures")
             description: qsTr("Up: Task view; down: the desktop; sideways:")

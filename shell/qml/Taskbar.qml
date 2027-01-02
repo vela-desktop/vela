@@ -115,25 +115,36 @@ Window {
     // drawer. Short of room, the last chosen ones go in the drawer first.
     property string draggedTrayKey: "" // an icon being dragged: "^" shows
     readonly property var trayIcons: {
-        const entries = root.primary ? Tray.entries : []
-        const picked = []
-        for (const key of Config.taskbarTrayShown) {
-            const item = entries.find(entry => entry.key === key)
-            if (item && !item.passive && picked.indexOf(item) < 0) picked.push(item)
+        const entries = root.primary ? Tray.placements : []
+        const byKey = new Map()
+        for (const entry of entries) {
+            if (!byKey.has(entry.key)) byKey.set(entry.key, entry)
         }
-        const urgent = entries.filter(item => item.attention && picked.indexOf(item) < 0)
+        const picked = []
+        const chosen = new Set()
+        for (const key of Config.taskbarTrayShown) {
+            const item = byKey.get(key)
+            if (item && !item.passive && !chosen.has(item.item)) {
+                picked.push(item)
+                chosen.add(item.item)
+            }
+        }
+        const urgent = entries.filter(item => item.attention && !chosen.has(item.item))
         const capacity = Math.floor((root.vertical ? root.trayMaximumHeight : root.trayMaximumWidth) / root.traySlotWidth)
         const essential = Math.floor((root.vertical ? root.trayEssentialHeight : root.trayEssentialWidth) / root.traySlotWidth)
-        // Not on draggedTrayKey: a new list would recreate the icon being
-        // dragged, and lose the drag.
         const drawer = entries.length > picked.length + urgent.length || picked.length + urgent.length > capacity
         const reserved = drawer ? 1 : 0
         const shownUrgent = Math.min(Math.max(0, essential - reserved), urgent.length)
         const shownPicked = Math.min(picked.length, Math.max(0, capacity - reserved - shownUrgent))
         const shown = picked.slice(0, shownPicked).concat(urgent.slice(0, shownUrgent))
-        return { shown: shown, hidden: entries.filter(item => !shown.some(icon => icon.row === item.row)) }
+        const visibleItems = new Set(shown.map(icon => icon.item))
+        return { shown: shown, hidden: entries.filter(item => !visibleItems.has(item.item)) }
     }
     readonly property var hiddenTrayIcons: trayIcons.hidden
+    // Layout changes reconcile by registration id. Title and image updates
+    // reach just their own row directly in the projection.
+    readonly property var shownModel: Tray.createProjection(root)
+    onTrayIconsChanged: if (shownModel) shownModel.setEntries(trayIcons.shown.map(item => Tray.entryAt(item.row)))
 
     // Puts an icon on the taskbar before the shown icon `before` (by key; ""
     // after the last), or in the drawer with `shown` false. The keys of apps
@@ -244,7 +255,7 @@ Window {
         property var task: null
         interval: 450
         onTriggered: {
-            if (!task || !task.hovered || !appStrip.fullyVisible(task)) return
+            if (!Navigation.hoverAllowed || !task || !task.hovered || !appStrip.fullyVisible(task)) return
             if (task.windowCount > 0) {
                 root.openPreviews(task, false)
             } else {
@@ -420,49 +431,51 @@ Window {
         }
         if (id !== "") {
             const fileEntry = (file, pinned) => ({
+                commandId: "file:" + file.url,
                 key: pinned ? "taskbar.pinned" : "taskbar.recent",
                 text: file.name.replace(/&/g, "&&"),
                 icon: file.icon,
                 action: opens(() => Apps.launchWithFile(id, file.url)),
-                pin: { pinned: pinned, toggle: () => Jumps.setPinned(id, file.url, !pinned) },
+                pin: { pinned: pinned, get label() { return pinned ? qsTr("&Remove from this list") : qsTr("&Pin to this list") },
+                       toggle: () => Jumps.setPinned(id, file.url, !pinned) },
                 context: [
-                    { text: qsTr("&Open"), icon: iconName, action: opens(() => Apps.launchWithFile(id, file.url)) },
+                    { get text() { return qsTr("&Open") }, icon: iconName, action: opens(() => Apps.launchWithFile(id, file.url)) },
                     pinned
-                        ? { text: qsTr("&Remove from this list"), icon: "window-unpin", action: () => Jumps.setPinned(id, file.url, false) }
-                        : { text: qsTr("&Pin to this list"), icon: "window-pin", action: () => Jumps.setPinned(id, file.url, true) },
-                    { text: qsTr("Remove from &list"), icon: "list-remove", action: () => Jumps.forget(id, file.url) }
+                        ? { get text() { return qsTr("&Remove from this list") }, icon: "window-unpin", action: () => Jumps.setPinned(id, file.url, false) }
+                        : { get text() { return qsTr("&Pin to this list") }, icon: "window-pin", action: () => Jumps.setPinned(id, file.url, true) },
+                    { get text() { return qsTr("Remove from &list") }, icon: "list-remove", action: () => Jumps.forget(id, file.url) }
                 ]
             })
             const pinned = Jumps.pinned(id)
             if (pinned.length > 0) {
-                entries.push({ key: "taskbar.pinned", header: qsTr("Pinned") })
+                entries.push({ key: "taskbar.pinned", get header() { return qsTr("Pinned") } })
                 pinned.forEach(f => entries.push(fileEntry(f, true)))
             }
             const recent = Jumps.recent(id, 10)
             if (recent.length > 0) {
-                entries.push({ key: "taskbar.recent", header: qsTr("Recent") })
+                entries.push({ key: "taskbar.recent", get header() { return qsTr("Recent") } })
                 recent.forEach(f => entries.push(fileEntry(f, false)))
             }
             const actions = Apps.actions(id)
             if (actions.length > 0) {
-                entries.push({ key: "taskbar.tasks", header: qsTr("Tasks") })
-                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
+                entries.push({ key: "taskbar.tasks", get header() { return qsTr("Tasks") } })
+                actions.forEach(a => entries.push({ commandId: "action:" + a.id, key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
             }
             if (entries.length > 0) {
                 entries.push({ separator: true })
             }
             entries.push({ key: "taskbar.launch", text: label.replace(/&/g, "&&"), icon: iconName, action: opens(() => Apps.launchId(id)) })
             entries.push(Tasks.isPinned(id)
-                ? { key: "taskbar.pin", text: qsTr("Unpin from taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
-                : { key: "taskbar.pin", text: qsTr("Pin to taskbar"), icon: "window-pin", action: () => Tasks.pin(id) })
+                ? { key: "taskbar.pin", get text() { return qsTr("Unpin from taskbar") }, icon: "window-unpin", action: () => Tasks.unpin(id) }
+                : { key: "taskbar.pin", get text() { return qsTr("Pin to taskbar") }, icon: "window-pin", action: () => Tasks.pin(id) })
         }
         if (hasWindows && Config.endTask) {
-            entries.push({ text: qsTr("End task"), icon: "process-stop", action: () => root.endTaskByKey(targetKey) })
+            entries.push({ get text() { return qsTr("End task") }, icon: "process-stop", action: () => root.endTaskByKey(targetKey) })
         }
         if (windowCount > 0) {
             entries.push({
                 key: "taskbar.close",
-                text: windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
+                get text() { return windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window") },
                 icon: "window-close",
                 action: () => root.closeWindowsByKey(targetKey)
             })
@@ -472,37 +485,37 @@ Window {
 
     // Win+X: the Start button menu.
     function winXEntries() {
-        const item = (key, text, icon, name) => ({ key: key, text: text, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
-        const entries = [item("winx.installedApps", qsTr("Insta&lled apps"), "view-app-grid-symbolic", "installed-apps")]
+        const item = (key, text, icon, name) => ({ key: key, get text() { return text() }, icon: icon, enabled: System.available(name), action: () => System.trigger(name) })
+        const entries = [item("winx.installedApps", () => qsTr("Insta&lled apps"), "view-app-grid-symbolic", "installed-apps")]
         if (System.isLaptop()) {
-            entries.push(item("winx.mobility", qsTr("Mobility &Center"), "computer-laptop-symbolic", "mobility"))
+            entries.push(item("winx.mobility", () => qsTr("Mobility &Center"), "computer-laptop-symbolic", "mobility"))
         }
         entries.push(
-            item("winx.power", qsTr("P&ower options"), "battery-profile-powersave-symbolic", "power"),
-            item("winx.events", qsTr("E&vent viewer"), "view-list-text-symbolic", "events"),
-            item("winx.system", qsTr("S&ystem"), "computer-symbolic", "system"),
-            item("winx.network", qsTr("Net&work connections"), "preferences-system-network-symbolic", "network"),
+            item("winx.power", () => qsTr("P&ower options"), "battery-profile-powersave-symbolic", "power"),
+            item("winx.events", () => qsTr("E&vent viewer"), "view-list-text-symbolic", "events"),
+            item("winx.system", () => qsTr("S&ystem"), "computer-symbolic", "system"),
+            item("winx.network", () => qsTr("Net&work connections"), "preferences-system-network-symbolic", "network"),
             { separator: true },
-            item("winx.terminal", qsTr("&Terminal"), "utilities-terminal-symbolic", "terminal"),
-            item("winx.terminalAdmin", qsTr("Terminal (&Admin)"), "utilities-terminal-symbolic", "terminal-admin"),
+            item("winx.terminal", () => qsTr("&Terminal"), "utilities-terminal-symbolic", "terminal"),
+            item("winx.terminalAdmin", () => qsTr("Terminal (&Admin)"), "utilities-terminal-symbolic", "terminal-admin"),
             { separator: true },
-            item("winx.taskManager", qsTr("Task manage&r"), "office-chart-area", "task-manager"),
-            item("winx.settings", qsTr("Setti&ngs"), "preferences-system-symbolic", "settings"),
-            item("winx.files", qsTr("File &Explorer"), "system-file-manager-symbolic", "files"),
-            { key: "winx.search", text: qsTr("&Search"), icon: "search", action: () => {
+            item("winx.taskManager", () => qsTr("Task manage&r"), "office-chart-area", "task-manager"),
+            item("winx.settings", () => qsTr("Setti&ngs"), "preferences-system-symbolic", "settings"),
+            item("winx.files", () => qsTr("File &Explorer"), "system-file-manager-symbolic", "files"),
+            { key: "winx.search", get text() { return qsTr("&Search") }, icon: "search", action: () => {
                 if (!Shell.startMenuOpen) {
                     root.fromHere()
                     Shell.toggleStartMenu()
                 }
             } },
             { separator: true },
-            { key: "winx.shutdown", text: qsTr("Sh&ut down or sign out"), icon: "system-shutdown", children: [
-                { text: qsTr("Sign &out"), icon: "system-log-out", action: () => Shell.logout() },
-                { text: qsTr("S&leep"), icon: "system-suspend", enabled: Power.canSuspend, action: () => Power.suspend() },
-                { text: qsTr("Sh&ut down"), icon: "system-shutdown", action: () => Shell.powerOff() },
-                { text: qsTr("&Restart"), icon: "system-reboot", action: () => Shell.reboot() }
+            { key: "winx.shutdown", get text() { return qsTr("Sh&ut down or sign out") }, icon: "system-shutdown", children: [
+                { get text() { return qsTr("Sign &out") }, icon: "system-log-out", action: () => Shell.logout() },
+                { get text() { return qsTr("S&leep") }, icon: "system-suspend", enabled: Power.canSuspend, action: () => Power.suspend() },
+                { get text() { return qsTr("Sh&ut down") }, icon: "system-shutdown", action: () => Shell.powerOff() },
+                { get text() { return qsTr("&Restart") }, icon: "system-reboot", action: () => Shell.reboot() }
             ] },
-            { key: "winx.desktop", text: qsTr("&Desktop"), icon: "user-desktop-symbolic", action: () => Tasks.toggleDesktop() }
+            { key: "winx.desktop", get text() { return qsTr("&Desktop") }, icon: "user-desktop-symbolic", action: () => Tasks.toggleDesktop() }
         )
         return entries
     }
@@ -535,7 +548,7 @@ Window {
         enabled: root.primary
         function onMenuReady(id, anchorX, entries) {
             const fromOverflow = !!Menus.trayOverflow
-            const icon = Tray.entries.find(entry => entry.item === id)
+            const icon = Tray.placements.find(entry => entry.item === id)
             const convert = list => list.map(e => e.separator ? { separator: true } : {
                 text: e.label,
                 icon: e.icon,
@@ -554,8 +567,8 @@ Window {
                 const shown = root.trayIcons.shown.some(entry => entry.item === id)
                 if (all.length > 0) all.push({ separator: true })
                 all.push(shown
-                    ? { key: "tray.drawer", text: qsTr("&Hide in the drawer"), icon: "go-up", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, false) } }
-                    : { key: "tray.drawer", text: qsTr("&Show on the taskbar"), icon: "go-down", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, true) } })
+                    ? { key: "tray.drawer", get text() { return qsTr("&Hide in the drawer") }, icon: "go-up", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, false) } }
+                    : { key: "tray.drawer", get text() { return qsTr("&Show on the taskbar") }, icon: "go-down", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, true) } })
             }
             if (all.length === 0) return
             root.openAtBar(all, anchorX, { centered: true, onClosed: () => { Menus.trayOverflow = null } },
@@ -565,7 +578,7 @@ Window {
 
     Rectangle {
         anchors.fill: parent
-        color: root.floating ? "transparent" : Theme.taskbar
+        color: root.floating ? "transparent" : Theme.panel(root, Theme.taskbar)
 
         // A floating style's pill (the apps', with fit or edge).
         Rectangle {
@@ -587,7 +600,7 @@ Window {
             topRightRadius: flush && root.atTop ? 0 : root.split ? root.style.splitRadius : radius
             bottomRightRadius: flush && !root.atTop ? 0 : root.split ? root.style.splitRadius : radius
             bottomLeftRadius: flush && !root.atTop ? 0 : radius
-            color: Theme.taskbar
+            color: Theme.panel(root, Theme.taskbar)
             border.width: 1
             border.color: root.style.stroke
             onXChanged: root.updateBlur()
@@ -607,7 +620,7 @@ Window {
             radius: root.style.radius
             topLeftRadius: root.edge ? radius : root.style.splitRadius
             bottomLeftRadius: topLeftRadius
-            color: Theme.taskbar
+            color: Theme.panel(root, Theme.taskbar)
             border.width: 1
             border.color: root.style.stroke
         }
@@ -621,8 +634,8 @@ Window {
             onClicked: mouse => {
                 if (mouse.button !== Qt.RightButton && !emptyTouch.held()) return
                 root.openFromBar([
-                    { text: qsTr("Task &manager"), icon: "office-chart-area", enabled: System.available("task-manager"), action: () => System.trigger("task-manager") },
-                    { text: qsTr("Taskbar &settings"), icon: "configure", enabled: System.available("taskbar-settings"), action: () => System.trigger("taskbar-settings") }
+                    { get text() { return qsTr("Task &manager") }, icon: "office-chart-area", enabled: System.available("task-manager"), action: () => System.trigger("task-manager") },
+                    { get text() { return qsTr("Taskbar &settings") }, icon: "configure", enabled: System.available("taskbar-settings"), action: () => System.trigger("taskbar-settings") }
                 ], emptyArea, mouse.x, mouse.y)
             }
         }
@@ -669,9 +682,9 @@ Window {
         Grid {
             id: buttons
             objectName: "taskbarButtons"
-            // A row, or a column on a vertical bar.
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            // Change one dimension only. Updating rows and columns
+            // separately can leave a one-by-one grid during rotation.
+            columns: root.vertical ? 1 : Math.max(1, children.length)
             // Centered by hand instead of with anchors: so when an app opens or
             // closes, the row slides to the new center instead of jumping. Or on
             // the left, like earlier versions of Windows (the top, on a
@@ -951,7 +964,7 @@ Window {
             return Transfers.jobs.find(job => job.owner === owner && job.id === id)
         }
         function openTransferMenu() {
-            const entries = [{ header: qsTr("File transfers") }]
+            const entries = [{ get header() { return qsTr("File transfers") } }]
             for (const initial of running) {
                 const owner = initial.owner
                 const id = initial.id
@@ -992,7 +1005,7 @@ Window {
                         return readableSize(j.speed) + "/s · " + eta
                     }
                 })
-                entries.push({ text: qsTr("Cancel transfer"), icon: "process-stop",
+                entries.push({ get text() { return qsTr("Cancel transfer") }, icon: "process-stop",
                                action: () => Transfers.cancel(owner, id) })
                 entries.push({ separator: true })
             }
@@ -1140,8 +1153,7 @@ Window {
         id: tray
         objectName: "taskbarTray"
         visible: root.primary && (root.trayIcons.shown.length > 0 || root.hiddenTrayIcons.length > 0)
-        rows: root.vertical ? -1 : 1
-        columns: root.vertical ? 1 : -1
+        columns: root.vertical ? 1 : Math.max(1, children.length)
         anchors { right: screenSharing.left; top: parent.top; bottom: parent.bottom; rightMargin: 4 }
 
         // A slot as long as an icon's, as deep as the tray: the Grid places
@@ -1197,13 +1209,11 @@ Window {
 
         Repeater {
             id: trayRepeater
-            model: root.trayIcons.shown
+            model: root.shownModel
             delegate: TrayIcon {
                 id: trayItem
-                required property var modelData
                 required property int index
                 objectName: "trayIcon-" + index
-                entry: modelData
                 vertical: root.vertical
                 centerOnScreen: () => root.centerOnScreen(trayItem)
                 width: root.vertical ? root.width - 2 * root.inset : root.traySlotWidth
@@ -1214,6 +1224,7 @@ Window {
                 onDropped: p => root.trayDropped(entry.key, p.x, p.y)
                 onDragCanceled: root.trayDragCanceled()
                 onInvoked: button => {
+                    if (root.trayIcons.shown[index]?.item !== entry.item) return
                     const center = root.centerOnScreen(trayItem)
                     if (button === Qt.RightButton) Tray.requestMenu(entry.row, center, true)
                     else if (button === Qt.MiddleButton) Tray.secondaryActivate(entry.row)
@@ -1307,7 +1318,7 @@ Window {
             Menus.windowChosen()
         }
         function openMenu() {
-            const entries = [{ header: qsTr("Screen sharing") }]
+            const entries = [{ get header() { return qsTr("Screen sharing") } }]
             for (const user of Sharing.users) {
                 entries.push({ text: user.name.replace(/&/g, "&&"), icon: user.icon, shortcut: user.what,
                                action: () => screenSharing.show(user) })
@@ -1315,8 +1326,8 @@ Window {
             // Held back meanwhile (§7), unless the user's own switch is on.
             if (Notifications.automaticDoNotDisturb && !Notifications.doNotDisturb) {
                 entries.push({ separator: true },
-                             { header: qsTr("Notifications are silenced meanwhile") },
-                             { text: qsTr("&Notification settings"), icon: "preferences-desktop-notification-symbolic",
+                             { get header() { return qsTr("Notifications are silenced meanwhile") } },
+                             { get text() { return qsTr("&Notification settings") }, icon: "preferences-desktop-notification-symbolic",
                                action: () => System.trigger("notification-settings") })
             }
             root.openAbove(entries, screenSharing, true, { minWidth: 260 })
@@ -1333,7 +1344,7 @@ Window {
             radius: 3.5
             color: "#e81123"
             border.width: 1
-            border.color: Theme.taskbar
+            border.color: Theme.panel(root, Theme.taskbar)
             x: sharingIcon.x + sharingIcon.width - 5
             y: sharingIcon.y + sharingIcon.height - 6
         }
@@ -1390,25 +1401,25 @@ Window {
         // The selected preset, not the time left (which keeps decreasing).
         function openMenu() {
             const presets = [15, 30, 60, 120, 180, 300, 480]
-            const names = [qsTr("15 minutes"), qsTr("30 minutes"), qsTr("1 hour"), qsTr("2 hours"),
+            const names = () => [qsTr("15 minutes"), qsTr("30 minutes"), qsTr("1 hour"), qsTr("2 hours"),
                            qsTr("3 hours"), qsTr("5 hours"), qsTr("8 hours")]
             const entries = []
             if (Access.caffeine && Access.caffeineSecs > 0) {
-                entries.push({ header: remainingText(Access.caffeineSecs) })
+                entries.push({ get header() { return remainingText(Access.caffeineSecs) } })
             }
-            entries.push({ text: qsTr("&Indefinitely"), radio: true,
+            entries.push({ get text() { return qsTr("&Indefinitely") }, radio: true,
                            checked: Access.caffeine && Access.caffeineSecs < 0,
                            action: () => Access.caffeine = true },
                          { separator: true })
             for (let i = 0; i < presets.length; i++) {
                 const minutes = presets[i]
-                entries.push({ text: names[i], radio: true,
+                entries.push({ get text() { return names()[i] }, radio: true,
                                checked: Access.caffeine && Access.caffeineDurationSecs === minutes * 60,
                                action: () => Access.setCaffeineMinutes(minutes) })
             }
             entries.push({ separator: true },
-                         { text: qsTr("Turn &off"), enabled: Access.caffeine, action: () => Access.caffeine = false },
-                         { text: qsTr("&Power settings"), icon: "battery-profile-powersave-symbolic",
+                         { get text() { return qsTr("Turn &off") }, enabled: Access.caffeine, action: () => Access.caffeine = false },
+                         { get text() { return qsTr("&Power settings") }, icon: "battery-profile-powersave-symbolic",
                            enabled: System.available("power"), action: () => System.trigger("power") })
             root.openAbove(entries, caffeine, true, { minWidth: 220 })
         }
@@ -1445,8 +1456,7 @@ Window {
         Grid {
             id: iconsRow
             anchors.centerIn: parent
-            rows: root.vertical ? -1 : 1
-            columns: root.vertical ? 1 : -1
+            columns: root.vertical ? 1 : Math.max(1, children.length)
             spacing: root.vertical ? 8 : 10
             Icon {
                 id: networkIcon
@@ -1474,10 +1484,10 @@ Window {
                 const overVolume = volumeIcon.visible && at >= start - 5
                     && at < start + (root.vertical ? volumeIcon.height : volumeIcon.width) + 5
                 root.openFromBar(overVolume ? [
-                    { text: qsTr("Open volume &mixer"), icon: "audio-volume-high", enabled: Audio.available, action: () => { root.fromHere(); Shell.soundOutputRequested() } },
-                    { text: qsTr("&Sound settings"), icon: "audio-speakers-symbolic", enabled: System.available("sound-settings"), action: () => System.trigger("sound-settings") }
+                    { get text() { return qsTr("Open volume &mixer") }, icon: "audio-volume-high", enabled: Audio.available, action: () => { root.fromHere(); Shell.soundOutputRequested() } },
+                    { get text() { return qsTr("&Sound settings") }, icon: "audio-speakers-symbolic", enabled: System.available("sound-settings"), action: () => System.trigger("sound-settings") }
                 ] : [
-                    { text: qsTr("&Network and Internet settings"), icon: "preferences-system-network-symbolic", enabled: System.available("network"), action: () => System.trigger("network") }
+                    { get text() { return qsTr("&Network and Internet settings") }, icon: "preferences-system-network-symbolic", enabled: System.available("network"), action: () => System.trigger("network") }
                 ], systemMouse, mouse.x, mouse.y)
             }
             // Like the keyboard's volume keys, with the indicator: a step every
@@ -1517,19 +1527,22 @@ Window {
         Accessible.onPressAction: openMenu()
 
         function openMenu() {
-            const names = { "power-saver": qsTr("&Energy saver"), "balanced": qsTr("&Balanced"),
-                            "performance": qsTr("Best &performance") }
-            const profiles = Object.keys(names).filter(p => Status.powerProfiles.includes(p))
-            const entries = [{ header: battery.tooltipText }]
+            const names = () => ({ "power-saver": qsTr("&Energy saver"), "balanced": qsTr("&Balanced"),
+                                   "performance": qsTr("Best &performance") })
+            const profiles = Object.keys(names()).filter(p => Status.powerProfiles.includes(p))
+            const entries = [{ get header() { return battery.tooltipText } }]
             if (profiles.length > 1) {
                 for (const profile of profiles) {
-                    entries.push({ text: names[profile], radio: true, checked: Status.powerProfile === profile,
+                    entries.push({ get text() { return names()[profile] }, radio: true,
+                                   get checked() { return Status.powerProfile === profile },
+                                   get enabled() { return Status.powerProfiles.includes(profile) },
                                    action: () => Status.powerProfile = profile })
                 }
                 entries.push({ separator: true })
             }
-            entries.push({ text: qsTr("Power && battery &settings"), icon: "battery-profile-powersave-symbolic",
-                           enabled: System.available("power"), action: () => System.trigger("power") })
+            entries.push({ get text() { return qsTr("Power && battery &settings") },
+                           icon: "battery-profile-powersave-symbolic",
+                           get enabled() { return System.available("power") }, action: () => System.trigger("power") })
             root.openAbove(entries, battery, true, { minWidth: 220 })
         }
 
@@ -1669,8 +1682,8 @@ Window {
                     return
                 }
                 root.openFromBar([
-                    { text: qsTr("&Adjust date and time"), icon: "clock", enabled: System.available("datetime"), action: () => System.trigger("datetime") },
-                    { text: qsTr("&Notification settings"), icon: "preferences-desktop-notification-symbolic", enabled: System.available("notification-settings"), action: () => System.trigger("notification-settings") }
+                    { get text() { return qsTr("&Adjust date and time") }, icon: "clock", enabled: System.available("datetime"), action: () => System.trigger("datetime") },
+                    { get text() { return qsTr("&Notification settings") }, icon: "preferences-desktop-notification-symbolic", enabled: System.available("notification-settings"), action: () => System.trigger("notification-settings") }
                 ], clock, mouse.x, mouse.y)
             }
         }

@@ -372,12 +372,14 @@ def snapshot(uid, *, proc=Path('/proc'), cgroup=Path('/sys/fs/cgroup'), transpor
     usage = cpu_stat(cgroup / group.removeprefix('0::/') / 'cpu.stat')
     cpu_end = time.monotonic_ns()
     own = resource.getrusage(resource.RUSAGE_SELF)
+    children = resource.getrusage(resource.RUSAGE_CHILDREN)
     return {'event':'resource-sample','begin_monotonic_ns':begin,'end_monotonic_ns':time.monotonic_ns(),
             **({'private_slice': private_slice} if private_slice is not None else {}),
             'uid':uid,'clock_ticks_per_second':os.sysconf('SC_CLK_TCK'),
             'cpu_begin_monotonic_ns':cpu_begin,'cpu_end_monotonic_ns':cpu_end,'cpu_usage_usec':usage,
             'processes':rows,'controller_transports':transports,'vanished_during_inventory':vanished,
-            'collector_cpu_seconds':own.ru_utime+own.ru_stime}
+            'collector_cpu_seconds':own.ru_utime+own.ru_stime,
+            'collector_children_cpu_seconds':children.ru_utime+children.ru_stime}
 
 
 def metrics(rows, uid, transport=None, *, private_slice=None):
@@ -474,6 +476,15 @@ def metrics(rows, uid, transport=None, *, private_slice=None):
             'maximum_inventory_span_ms':max(row['end_monotonic_ns']-row['begin_monotonic_ns'] for row in rows)/1e6,
             'shared_system_services':'not-attributed','gpu':'unsupported','energy':'unsupported',
             'capture_enabled':False,'estimated_collector_cost_subtracted':False}
+    if any('collector_children_cpu_seconds' in row for row in rows):
+        children = [row.get('collector_children_cpu_seconds') for row in rows]
+        if (any(type(value) not in (int, float) or not math.isfinite(value) or value < 0 for value in children)
+                or any(b < a for a, b in zip(children, children[1:]))):
+            raise BenchError('Missing or inconsistent collector child CPU counter')
+        # A reaped systemd-run client can also have live tick observations.
+        # Never add those overlapping values or subtract them from UID CPU.
+        result.update(collector_children_cpu_seconds=children[-1]-children[0],
+                      collector_children_scope='reaped controller children including health probes and exited transports')
     guards = [[p for p in row['processes'] if p['classification'] == 'benchmark-guard'] for row in rows]
     if any(guards):
         identities = [{(p['pid'], p['start_ticks'], p['cgroup']) for p in group} for group in guards]

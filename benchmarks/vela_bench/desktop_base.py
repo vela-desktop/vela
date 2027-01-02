@@ -3,12 +3,15 @@
 
 """Fixed P3 actions and coarse output observations; no frame-level motion claims."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
 import re
 import struct
 import subprocess
+from threading import Event
 import time
 
 from . import BenchError
@@ -18,7 +21,7 @@ from .diagnostics import user_command, stop_instrument
 from .pixels import image_bytes
 from .targets import measured
 
-VERSION = 'p3-desktop-base-v4'
+VERSION = 'p3-desktop-base-v5'
 PHASES = ('responsiveness', 'motion')
 SCENE, LAUNCHED = 0x715000, 0x715001
 MAX_PNG_BYTES = 12 * 1024 * 1024
@@ -27,7 +30,7 @@ MAX_CAPTURE_RECORD_BYTES = ((MAX_PNG_BYTES + 2) // 3) * 4 + 256 * 1024
 # Relative to the marker's top-left, not the window: the pointer must remain
 # below the identity bits even when the capture contains a software cursor.
 DRAG_GRIP = (220, 80)
-SPEC = {'version': VERSION, 'timing': 'sampled-intervals-v1',
+SPEC_V4 = {'version': 'p3-desktop-base-v4', 'timing': 'sampled-intervals-v1',
         'drag_timing': 'identified-marker-from-button-press', 'capture_samples_per_action': 12, 'capture_interval_ms': 100,
         'launcher_warmup': 1, 'launcher_actions': 5, 'scene_size': [640, 360],
         'input': 'linux-uinput-fixed-desktop-v1', 'capture_scope': 'coarse-output-state-only',
@@ -37,8 +40,11 @@ SPEC = {'version': VERSION, 'timing': 'sampled-intervals-v1',
 
 
 # Pre-v4 archives used the original timing fields and detector.
-LEGACY_SPEC = dict({k: v for k, v in SPEC.items() if k not in ('timing', 'drag_timing')},
+LEGACY_SPEC = dict({k: v for k, v in SPEC_V4.items() if k not in ('timing', 'drag_timing')},
                    version='p3-desktop-observation-v1')
+POINTER = dict(clock='CLOCK_MONOTONIC', first_move_after_press_ms=100, step_ms=75,
+               maximum_lateness_ms=35, endpoint_tolerance_pixels=2, stable_tail_samples=2)
+SPEC = dict(SPEC_V4, version=VERSION, drag_timing='identified-marker-from-first-move', pointer=POINTER)
 
 
 def prepare_scene(layout, record):
@@ -156,6 +162,11 @@ def sampled_timing(rows, injection, responds, settled):
     return sampled_transition(rows, injection, responds, settled)[0]
 
 
+def _unavailable_timing():
+    return {'first_observed_response_lower_ms': None, 'first_observed_response_upper_ms': None,
+            'first_observed_stable_state_lower_ms': None, 'first_observed_stable_state_upper_ms': None}
+
+
 def sampled_transition(rows, injection, responds, settled):
     """Bound a sampled response and the first stable suffix after that response.
 
@@ -167,8 +178,7 @@ def sampled_transition(rows, injection, responds, settled):
     post = [row for row in rows if row['begin_monotonic_ns'] >= after]
     if len(post) < 2:
         raise BenchError('Insufficient observations after the desktop stimulus')
-    result = {'first_observed_response_lower_ms':None, 'first_observed_response_upper_ms':None,
-              'first_observed_stable_state_lower_ms':None, 'first_observed_stable_state_upper_ms':None}
+    result = _unavailable_timing()
     def bounds(name, index):
         lower = post[index-1]['begin_monotonic_ns'] - after if index else 0
         result['first_observed_'+name+'_lower_ms'] = lower / 1e6
@@ -208,6 +218,10 @@ def movement_timing(rows, press, position):
     if len({tuple(position(row)) for row in post}) < 3:
         raise BenchError('Insufficient distinct window geometries after button press')
     result = sampled_timing(post, press, lambda row: position(row) != initial, lambda row: position(row) == final)
+    return dict(result, **movement_repeats(post, position))
+
+
+def movement_repeats(post, position):
     start = 0
     unchanged = longest = 0
     for i in range(1, len(post)):
@@ -216,8 +230,7 @@ def movement_timing(rows, press, position):
         else:
             unchanged += 1
             longest = max(longest, post[i]['end_monotonic_ns'] - post[start]['begin_monotonic_ns'])
-    result.update(unchanged_adjacent_observations=unchanged, longest_observed_unchanged_interval_upper_ms=longest/1e6)
-    return result
+    return dict(unchanged_adjacent_observations=unchanged, longest_observed_unchanged_interval_upper_ms=longest/1e6)
 
 
 def check_pointer_clock(rows, actions):
@@ -227,6 +240,165 @@ def check_pointer_clock(rows, actions):
             for index, event in enumerate(actions[2:], 2))
             or actions[-1]['after_monotonic_ns'] > rows[-1]['end_monotonic_ns'] + 5_000_000_000):
         raise BenchError('Pointer steps do not follow the observed capture sequence')
+
+
+def move_deadlines(press):
+    start = press['after_monotonic_ns'] + POINTER['first_move_after_press_ms'] * 1_000_000
+    for step in range(SPEC['drag_pointer_steps']):
+        yield start + step * POINTER['step_ms'] * 1_000_000
+
+
+class DesktopInput(Lines):
+    """Keep receipts associated with one ordered stream of commands."""
+    def __init__(self, process):
+        super().__init__(process)
+        self.unconfirmed = False
+
+    def pulse(self, command, record, health, injections, *, cancelled=None):
+        if command.startswith('point ') or command in ('down', 'up'):
+            record.get('before_input', health)()
+        else:
+            health()
+        # Capture may have failed while checking the seat. The release runs
+        # after the movement worker joins, without a cancellation event.
+        if cancelled is not None and cancelled.is_set():
+            return None
+        release_only = self.unconfirmed
+        if release_only and command != 'up':
+            raise BenchError('Previous input command has no confirmed receipt')
+        self.unconfirmed = True
+        self.process.stdin.write((command+'\n').encode())
+        self.process.stdin.flush()
+        if release_only:
+            # The next reply could belong to the interrupted press or move.
+            # Attempt release without claiming an acknowledgement for it.
+            return None
+        receipt = self.next(time.monotonic()+5)
+        self.unconfirmed = False
+        receipt['command'] = command
+        if injections is not None:
+            injections.append(receipt)
+        return receipt
+
+
+@contextmanager
+def pointer_motion(pulse, path, *, accepted=None):
+    """Keep the input clock independent of capture/encoding and join before release."""
+    pulse(path[0])
+    stop = Event()
+
+    def move(press):
+        for deadline, command in zip(move_deadlines(press), path[1:], strict=True):
+            if stop.wait(max(0, deadline - time.monotonic_ns()) / 1e9):
+                return
+            pulse(command, cancelled=stop)
+
+    failure = None
+    try:
+        # The press may already have reached the device when its receipt fails.
+        press = pulse('down')
+        if accepted:
+            accepted()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(move, press)
+            try:
+                yield future
+                future.result()
+            finally:
+                stop.set()
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        try:
+            pulse('up')
+        except STOP_ERRORS as release:
+            if failure is None:
+                raise
+            failure.add_note(f'Pointer release failed: {release}')
+
+
+def observation_error(exc):
+    """Include cleanup notes in JSON, which has no exception traceback."""
+    return '\n'.join((str(exc), *getattr(exc, '__notes__', ())))
+
+
+def capture_samples(receive, rows, action, pointer):
+    """Collect two baseline images before starting the action."""
+    receive(0)
+    receive(1)
+    if pointer:
+        with action(rows) as motion:
+            for index in range(2, SPEC['capture_samples_per_action']):
+                if motion.done():
+                    motion.result()
+                receive(index)
+    else:
+        action(1, rows)
+        for index in range(2, SPEC['capture_samples_per_action']):
+            receive(index)
+            action(index, rows)
+
+
+def timed_movement(rows, actions, position):
+    """V9: measure from the first displacement, with a verified destination."""
+    moves, release = actions[2:-1], actions[-1]
+    for move, deadline in zip(moves, move_deadlines(actions[1]), strict=True):
+        if not deadline <= move['before_monotonic_ns'] <= move['after_monotonic_ns'] <= (
+                deadline + POINTER['maximum_lateness_ms'] * 1_000_000):
+            raise BenchError('Pointer movement missed its fixed monotonic schedule')
+    if not (rows[-1]['end_monotonic_ns'] <= release['before_monotonic_ns']
+            <= release['after_monotonic_ns'] <= rows[-1]['end_monotonic_ns'] + 5_000_000_000):
+        raise BenchError('Pointer release must follow the captured movement')
+    initial, final = position(rows[1]), position(rows[-1])
+    for row in rows:
+        if row['end_monotonic_ns'] <= moves[0]['before_monotonic_ns'] and position(row) != initial:
+            raise BenchError('Window geometry changed before the first pointer movement')
+    start, end = (list(map(int, command['command'].split()[1:])) for command in (actions[0], moves[-1]))
+    size = rows[1]['width'], rows[1]['height']
+    destination = [origin + round((to_point - from_point) * (span - 1) / 65535)
+                   for origin, from_point, to_point, span in zip(initial, start, end, size, strict=True)]
+
+    def at_destination(row):
+        return all(abs(value - expected) <= POINTER['endpoint_tolerance_pixels']
+                   for value, expected in zip(position(row), destination, strict=True))
+
+    if not at_destination(rows[-1]):
+        raise BenchError('Window missed the requested pointer destination')
+    tail = rows[-POINTER['stable_tail_samples']:]
+    if (tail[0]['begin_monotonic_ns'] < moves[-1]['after_monotonic_ns']
+            or any(position(row) != final for row in tail)):
+        raise BenchError('Missing stable window samples after the final pointer movement')
+    first, last = moves[0]['after_monotonic_ns'], moves[-1]['before_monotonic_ns']
+    post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= first]
+    endpoint_only = all(position(row) == initial or at_destination(row) for row in post)
+    # During the first step the display may still show the origin. Require a
+    # full step before treating an unchanged capture as evidence of a jump,
+    # but retain any earlier visible response for timing.
+    interior = first + POINTER['step_ms'] * 1_000_000
+    if endpoint_only and any(row['begin_monotonic_ns'] >= interior and row['end_monotonic_ns'] <= last
+                             for row in post):
+        raise BenchError('Insufficient distinct window geometries during movement')
+    if any(row['end_monotonic_ns'] <= last and at_destination(row) for row in rows[2:]):
+        raise BenchError('Window reached the destination before the final pointer movement')
+    # A capture spanning the gesture still precedes every later capture.
+    if any(at_destination(a) and not at_destination(b) for a, b in zip(rows[2:], rows[3:])):
+        raise BenchError('Window moved again after reaching the destination')
+    if endpoint_only:
+        # Override both grid timing bounds in extended observations. Only the
+        # destination was verified, so neither delay enters a load comparison.
+        return dict(_unavailable_timing(), movement_observation='endpoint-only',
+                    unchanged_adjacent_observations=None, longest_observed_unchanged_interval_upper_ms=None)
+    timing, transient = sampled_transition(post, moves[0], lambda row: position(row) != initial,
+                                           lambda row: position(row) == final)
+    if transient is None:
+        raise BenchError('Missing stable window response to pointer movement')
+    # Stability requires exact agreement. Settling inside the destination
+    # can delay that agreement without indicating a pause on the way there.
+    transient = [row for row in transient if not at_destination(row)]
+    if len(transient) < 2:
+        return dict(timing, unchanged_adjacent_observations=None, longest_observed_unchanged_interval_upper_ms=None)
+    return dict(timing, **movement_repeats(transient, position))
 
 
 def check_input_sequence(actions, launch=()):
@@ -289,7 +461,7 @@ def quit_keyboard(keyboard):
             pass  # The caller still stops the process and verifies the device.
 
 
-def action_metrics(rows, actions, kind, *, intervals=True):
+def action_metrics(rows, actions, kind, *, intervals=True, scheduled=True):
     if not actions or any(a.get('event') != 'injected' or type(a.get('before_monotonic_ns')) is not int
                           or type(a.get('after_monotonic_ns')) is not int
                           or not 0 <= a['before_monotonic_ns'] <= a['after_monotonic_ns'] for a in actions):
@@ -309,7 +481,8 @@ def action_metrics(rows, actions, kind, *, intervals=True):
             path = drag_path(marker(rows[1]), rows[1]['width'], rows[1]['height'])
             if commands != [path[0], 'down', *path[1:], 'up']:
                 raise BenchError('Base pointer drag trace differs from fixed physical path')
-            check_pointer_clock(rows, actions)
+            if not scheduled:
+                check_pointer_clock(rows, actions)
     if any(a['after_monotonic_ns']>b['before_monotonic_ns'] for a,b in zip(actions,actions[1:])):
         raise BenchError('Desktop injection ordering changed')
     injection = actions[0]
@@ -345,7 +518,7 @@ def action_metrics(rows, actions, kind, *, intervals=True):
         origin, final = marker(rows[1]), marker(rows[-1])
         distance = ((final['x']-origin['x'])**2+(final['y']-origin['y'])**2)**.5
         positions = [marker(r) for r in post]
-        if distance < 80 or len({(p['x'],p['y']) for p in positions}) < 3:
+        if distance < 80 or (not (intervals and scheduled) and len({(p['x'],p['y']) for p in positions}) < 3):
             raise BenchError('Window drag did not establish identified visible movement')
         result.update(start=origin, final=final, distance_pixels=distance,
                       observed_positions=[{'x':p['x'],'y':p['y']} for p in positions],
@@ -354,7 +527,11 @@ def action_metrics(rows, actions, kind, *, intervals=True):
         raise BenchError('Unknown desktop observation case')
     if intervals:
         if kind == 'drag':
-            result.update(movement_timing(rows, actions[1], lambda row: (marker(row)['x'], marker(row)['y'])))
+            def position(row):
+                point = marker(row)
+                return point['x'], point['y']
+            result.update(timed_movement(rows, actions, position) if scheduled
+                          else movement_timing(rows, actions[1], position))
         elif kind == 'launcher-open' or commands == ['escape']:
             result.update(grid_timing(rows, injection, SPEC['changed_tiles_minimum']))
             if result['first_observed_response_upper_ms'] is None:
@@ -379,15 +556,8 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     sysfs = None
     scene_log = directory / f'{target}-desktop-scene.stderr'
     active_injections = None
-    def pulse(command):
-        health()
-        keyboard.stdin.write((command+'\n').encode())
-        keyboard.stdin.flush()
-        row = input_lines.next(time.monotonic()+5)
-        row['command'] = command
-        if active_injections is not None:
-            active_injections.append(row)
-        return row
+    def pulse(command, *, cancelled=None):
+        return input_lines.pulse(command, record, health, active_injections, cancelled=cancelled)
     def capture(stem, kind, action):
         nonlocal active_injections
         health()
@@ -404,17 +574,20 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 process = host.spawn(command,errors)
                 lines = Lines(process, max_record_bytes=MAX_CAPTURE_RECORD_BYTES)
                 deadline = time.monotonic()+65
-                for i in range(12):
+                def receive(i):
+                    if kind == 'drag':
+                        # The motion worker checks input isolation and the VT.
+                        # Keep full session checks on the capture thread.
+                        health()
                     row=lines.next(deadline)
                     validate_frames([row],target,profile,directory,stem,partial=True,offset=i,
                                     previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
                     rows.append(row)
-                    if i >= 1:
-                        action(i,rows)
+                capture_samples(receive, rows, action, kind == 'drag')
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
-                observation['error'] = str(exc)
+                observation['error'] = observation_error(exc)
                 raise
             finally:
                 active_injections = None
@@ -423,7 +596,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             validate_frames(rows,target,profile,directory,stem)
             observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
-            observation['error'] = str(exc)
+            observation['error'] = observation_error(exc)
             raise
         return rows
     def one(command): return lambda i,rows: pulse(command) if i==1 else None
@@ -437,7 +610,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             if ready != {'event':'scene-ready','protocol':'wayland','width':640,'height':360}:
                 raise BenchError('Invalid native scene')
             keyboard = host.spawn([str(layout.helper.parent/'vela-bench-input'),'--desktop'],errors)
-            input_lines = Lines(keyboard)
+            input_lines = DesktopInput(keyboard)
             sysfs = input_device(input_lines.next(time.monotonic()+5))
             if on_instrument is not None:
                 on_instrument(sysfs)
@@ -469,26 +642,18 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 capture('desktop-hide','desktop-hide',one('desktop'))
                 capture('desktop-restore','desktop-restore',one('desktop'))
             else:
-                def drag(i, rows):
-                    nonlocal path
-                    if i==1:
-                        path=drag_path(marker(rows[-1]),profile['mode']['width'],profile['mode']['height'])
-                        pulse(path[0])
-                        time.sleep(.1)
-                        pulse('down')
-                        moved=scene_lines.next(time.monotonic()+5)
-                        if moved != {'event':'move-request','accepted':True}:
-                            raise BenchError('Scene move request was not accepted')
-                    elif i<11:
-                        pulse(path[i-1])
-                    elif i==11:
-                        pulse('up')
-                path=None
+                def accepted():
+                    moved=scene_lines.next(time.monotonic()+5)
+                    if moved != {'event':'move-request','accepted':True}:
+                        raise BenchError('Scene move request was not accepted')
+                def drag(rows):
+                    path=drag_path(marker(rows[-1]),profile['mode']['width'],profile['mode']['height'])
+                    return pointer_motion(pulse, path, accepted=accepted)
                 capture('window-drag','drag',drag)
         check_input_sequence(result['actions'], result.get('launch_actions', ()))
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
-        result['failures'].append(str(exc))
+        result['failures'].append(observation_error(exc))
     finally:
         quit_keyboard(keyboard)
         result['failures'].extend(cleanup_steps(('Keyboard stop',lambda: stop_process(keyboard)),
@@ -507,12 +672,13 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     return result
 
 
-def audit_observation(directory, target, profile, phase, *, saved=None, uid=None, pixel_reader=None, intervals=True):
+def audit_observation(directory, target, profile, phase, *, saved=None, uid=None, pixel_reader=None,
+                      intervals=True, scheduled=True):
     if phase not in PHASES:
         raise BenchError('Unsupported desktop observation phase')
     if saved is None:
         saved = read_json(directory/f'{target}-desktop.json')
-    spec = SPEC if intervals else LEGACY_SPEC
+    spec = (SPEC if scheduled else SPEC_V4) if intervals else LEGACY_SPEC
     if (saved.get('status')!='passed' or saved.get('method')!=spec['version'] or saved.get('spec')!=spec
             or saved.get('phase')!=phase or saved.get('failures')!=[] or saved.get('uinput_cleanup')!='passed'
             or saved.get('family_complete') is not False):
@@ -532,7 +698,8 @@ def audit_observation(directory, target, profile, phase, *, saved=None, uid=None
         if action['captures'][0]['begin_monotonic_ns'] < previous_end:
             raise BenchError('Desktop observation sequences overlap or reverse their clock')
         previous_end=action['captures'][-1]['end_monotonic_ns']
-        if action['metrics'] != action_metrics(action['captures'],action['injections'],action['kind'],intervals=intervals):
+        if action['metrics'] != action_metrics(action['captures'], action['injections'], action['kind'],
+                                               intervals=intervals, scheduled=scheduled):
             raise BenchError('Desktop metrics differ from captured evidence')
     if intervals:
         check_input_sequence(saved['actions'], saved.get('launch_actions', ()))

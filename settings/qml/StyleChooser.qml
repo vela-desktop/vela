@@ -17,7 +17,7 @@ ExpandingCard {
         if (chosen === "") {
             return qsTr("From the theme, as %1 draws it").arg(Prefs.displayName("", Prefs.visualTheme) || Prefs.visualTheme)
         }
-        return Prefs.displayName(surface, chosen) || qsTr("\"%1\" isn't installed: the theme's look is in use").arg(chosen)
+        return Prefs.displayName(surface, chosen) || qsTr("\"%1\" isn't installed").arg(chosen)
     }
 
     // Asked for (Main.qml's reveal: a search for its style, Themes' In use):

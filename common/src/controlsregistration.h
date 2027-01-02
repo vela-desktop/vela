@@ -30,6 +30,12 @@ public:
     static BackgroundEffects* create(QQmlEngine*, QJSEngine* engine);
 };
 
+struct RouteForeign {
+    Q_GADGET
+    QML_FOREIGN(vela::navigation::Route)
+    QML_ANONYMOUS
+};
+
 struct NavigationForeign {
     Q_GADGET
     QML_FOREIGN(vela::navigation::Buttons)

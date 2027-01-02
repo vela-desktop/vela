@@ -14,6 +14,7 @@ ShellDialog {
     dialogWidth: 760
     dialogHeight: 540
     // Clicking outside leaves the app waiting for an answer.
+    onDismissed: if (!showTimer.running) photos.close()
 
     property int tab: 0 // 0 outputs, 1 windows
     property string selected: "" // the answer for the portal
@@ -25,17 +26,21 @@ ShellDialog {
     Connections {
         target: Shell
         function onChooseSourceRequested() {
+            // A new request may arrive during the previous dialog's exit.
+            root.visible = false
+            photos.close()
+            const outputs = []
             screens.clear()
             for (const screen of Qt.application.screens) {
                 if (screen.name !== "") {
+                    outputs.push("screen:" + screen.name)
                     screens.append({
                         identifier: "screen:" + screen.name,
                         answer: "Monitor: " + screen.name,
                         // The monitor's model: the resolution isn't known here
                         // (at fractional scales devicePixelRatio is the
                         // integer one).
-                        title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name,
-                        revision: 0
+                        title: screen.model !== "" ? screen.name + " (" + screen.model + ")" : screen.name
                     })
                 }
             }
@@ -45,21 +50,20 @@ ShellDialog {
                 windows.append({
                     identifier: w.id,
                     answer: "Window: " + w.id,
-                    title: w.title !== "" ? w.title : w.appId,
-                    revision: 0
+                    title: w.title !== "" ? w.title : w.appId
                 })
                 ids.push(w.id)
             }
             // First the photos of the outputs, then the window: otherwise it
             // would be in the previews itself.
-            Capture.captureScreens()
-            Capture.capture(ids)
+            photos.start(ids, outputs)
             root.tab = 0
             root.selected = screens.count === 1 ? screens.get(0).answer : ""
             showTimer.restart()
         }
         function onChooseSourceCancelled() {
             showTimer.stop()
+            photos.close()
             root.dismiss()
         }
     }
@@ -68,31 +72,19 @@ ShellDialog {
         id: showTimer
         interval: 300 // at most: if a capture doesn't arrive, it opens anyway
         onTriggered: {
+            // A queued output must never capture the chooser itself.
+            if (photos.session) photos.session.finishScreens()
             Shell.placeOnScreen(root, Shell.primaryScreen)
             root.present()
         }
     }
 
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            for (const model of [screens, windows]) {
-                for (let i = 0; i < model.count; ++i) {
-                    if (model.get(i).identifier === identifier) {
-                        model.setProperty(i, "revision", model.get(i).revision + 1)
-                    }
-                }
-            }
-            // All outputs photographed: it can open.
+    WindowPreviews {
+        id: photos
+        onScreensReady: {
             if (showTimer.running) {
-                let ready = true
-                for (let i = 0; i < screens.count; ++i) {
-                    ready = ready && screens.get(i).revision > 0
-                }
-                if (ready) {
-                    showTimer.stop()
-                    showTimer.triggered()
-                }
+                showTimer.stop()
+                showTimer.triggered()
             }
         }
     }
@@ -164,7 +156,6 @@ ShellDialog {
                 required property string identifier
                 required property string answer
                 required property string title
-                required property int revision
                 readonly property bool chosen: root.selected === answer
                 width: grid.cellWidth
                 height: grid.cellHeight
@@ -188,10 +179,9 @@ ShellDialog {
                     clip: true
                     PreviewImage {
                         identifier: card.identifier
-                        revision: card.revision
+                        previews: photos
                         forWindow: root.tab === 1
                         nonWindowName: "video-display"
-                        cache: true
                         mipmap: true
                     }
                 }

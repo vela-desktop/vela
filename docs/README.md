@@ -40,6 +40,8 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Shell and appearance**
+  - [Vela UI Toolkit](ui-toolkit.md) covers the shared controls, Vulkan windows, standalone gallery and two-window sample application for 0.3.
+  - [Toolkit measurements](toolkit-measurements.md) compare first visible frames, folder listings and memory with the 0.3 baseline.
   - [Removing private Qt imports](qt-private-api.md) covers shortcut recording, surface discovery, QML compilation and upgrade tests.
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
@@ -52,6 +54,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Brightness](brightness.md): DDC/CI monitors and backlights.
   - [Laptop power management](power-management.md) covers 0.3 power sources, inactivity, protected sleep, inhibitors and brightness keys, plus plans for profiles and battery care.
   - [Battery notifications](battery-notifications.md): peripherals and the PC.
+  - [Desktop portals](desktop-portals.md) cover the Files chooser, appearance settings, parent windows and fallback in Vela 0.3.
   - [Screen sharing](screen-sharing.md): the indicator and Do not disturb while sharing.
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.
   - [Updates](updates.md): the update daemon, Settings page and notifications.

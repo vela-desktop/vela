@@ -56,6 +56,34 @@ static bool next_int(const char **cursor, int *out)
     return true;
 }
 
+// Index-based commands still work for scripts and shortcuts. An @id
+// names a desktop for this compositor session, even after reordering.
+static bool next_desktop(const char **cursor, int *index, uint64_t *id)
+{
+    const char *p = skip_ws(*cursor);
+    if (*p != '@') {
+        return next_int(cursor, index);
+    }
+    ++p;
+    if (*p < '0' || *p > '9') {
+        return false;
+    }
+    uint64_t value = 0;
+    while (*p >= '0' && *p <= '9') {
+        const unsigned digit = (unsigned)(*p++ - '0');
+        if (value > (UINT64_MAX - digit) / 10) {
+            return false;
+        }
+        value = value * 10 + digit;
+    }
+    if (!value || (*p && !isspace((unsigned char)*p))) {
+        return false;
+    }
+    *id = value;
+    *cursor = p;
+    return true;
+}
+
 // Parse the next whitespace-delimited finite float.
 static bool next_float(const char **cursor, float *out)
 {
@@ -226,12 +254,28 @@ static bool parse_workspace(const char *arguments, struct vela_workspace_args *o
     enum vela_workspace_verb verb = lookup(word, verbs, sizeof(verbs) / sizeof(verbs[0]));
     if (verb == VELA_WORKSPACE_NEW) {
         out->switch_to_new = strcmp(skip_ws(arguments), "switch") == 0;
-    } else if (verb == VELA_WORKSPACE_INVALID || !next_int(&arguments, &out->a)) {
-        return false;
-    } else if (verb == VELA_WORKSPACE_MOVE && !next_int(&arguments, &out->b)) {
+    } else if (verb == VELA_WORKSPACE_INVALID || !next_desktop(&arguments, &out->a, &out->id)) {
         return false;
     } else if (verb == VELA_WORKSPACE_RENAME) {
         out->name = skip_ws(arguments);
+    } else if (verb == VELA_WORKSPACE_MOVE && out->id) {
+        char direction[8];
+        if (!next_token(&arguments, direction, sizeof(direction)) || *skip_ws(arguments)) {
+            return false;
+        }
+        if (strcmp(direction, "left") == 0) {
+            out->b = -1;
+        } else if (strcmp(direction, "right") == 0) {
+            out->b = 1;
+        } else {
+            return false;
+        }
+    } else if (verb == VELA_WORKSPACE_MOVE) {
+        if (!next_int(&arguments, &out->b)) {
+            return false;
+        }
+    } else if (out->id && *skip_ws(arguments)) {
+        return false;
     }
     out->verb = verb;
     return true;
@@ -296,8 +340,11 @@ static void parse_window_action(const char *action, struct vela_window_action_ar
                 out->has_origin = true;
             }
         }
-    } else if (vela_starts_with(action, "move-to ") && parse_int(action + 8, &out->workspace)) {
-        out->kind = VELA_WINDOW_ACTION_MOVE_TO;
+    } else if (vela_starts_with(action, "move-to ")) {
+        const char *p = action + 8;
+        if (next_desktop(&p, &out->workspace, &out->workspace_id) && !*skip_ws(p)) {
+            out->kind = VELA_WINDOW_ACTION_MOVE_TO;
+        }
     }
 }
 

@@ -9,20 +9,18 @@ import Vela.Controls
 
 // Explorer's window: tabs at the top (Ctrl+T, Ctrl+W, middle click on a
 // folder), the open tab below. Menus, dialogs and copy progress live here too.
-Window {
+AppWindow {
     id: root
     width: 1180
     height: 720
     minimumWidth: 640
     minimumHeight: 420
     visible: false // main.cpp installs the scene graph check before showing the window
-    // Opaque even with a see-through theme (Window Glass): as in Lowell137's
-    // fork, and Qt draws the half-transparent toolbar (disabled buttons,
-    // dividers) washed out over a see-through window.
-    color: Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
+    // Keep the translucent toolbar over an opaque background even with
+    // Window Glass. Its fine dividers otherwise lose contrast.
+    allowGlass: false
     title: current ? current.title + qsTr(" - File Explorer") : qsTr("File Explorer")
 
-    onActiveChanged: Theme.windowActive = active
     onClosing: close => {
         if (inputBlocked) {
             close.accepted = false
@@ -30,7 +28,7 @@ Window {
         }
         if (Ops.activeJobCount > 0) {
             close.accepted = false
-            openPrompt(activeTransfersDialog.get())
+            activeTransfersDialog.get().open()
         }
     }
 
@@ -104,7 +102,7 @@ Window {
         if (index < 0 || index >= tabs.length) return
         const activeTab = current
         if (tabs.length === 1 && Ops.activeJobCount > 0) {
-            openPrompt(activeTransfersDialog.get())
+            activeTransfersDialog.get().open()
             return
         }
         const tab = tabs[index]
@@ -136,16 +134,16 @@ Window {
                 command(index)
         }
         return [
-            { text: qsTr("&Duplicate tab"), icon: "tab-duplicate",
+            { get text() { return qsTr("&Duplicate tab") }, icon: "tab-duplicate",
               action: run(() => root.newTab(tab.location, "")) },
-            { text: qsTr("Move to new &window"), icon: "window-new", action: run(() => {
+            { get text() { return qsTr("Move to new &window") }, icon: "window-new", action: run(() => {
                 if (Ops.newWindow(tab.location))
                     root.closeTab(root.tabs.indexOf(tab))
             }) },
             { separator: true },
-            { text: qsTr("&Close tab"), icon: "tab-close", shortcut: "Ctrl+W",
+            { get text() { return qsTr("&Close tab") }, icon: "tab-close", shortcut: "Ctrl+W",
               action: run(index => root.closeTab(index)) },
-            { text: qsTr("Close &other tabs"), enabled: root.tabs.length > 1, action: run(() => {
+            { get text() { return qsTr("Close &other tabs") }, enabled: root.tabs.length > 1, action: run(() => {
                 for (let i = root.tabs.length - 1; i >= 0; --i) {
                     if (root.tabs[i] !== tab)
                         root.closeTab(i)
@@ -196,8 +194,7 @@ Window {
     // mouse's side buttons (common/src/navigationbuttons.cpp), whatever has the
     // focus.
     NavigationShortcuts {
-        backEnabled: !root.inputBlocked
-        forwardEnabled: !root.inputBlocked
+        scope: root.current
         onBack: if (root.current) root.current.back()
         onForward: if (root.current) root.current.forward()
     }
@@ -212,7 +209,6 @@ Window {
     // --- the tabs, at the top ---
     Item {
         id: strip
-        enabled: !root.inputBlocked
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: 40
 
@@ -340,9 +336,9 @@ Window {
                             onClicked: root.closeTab(tabButton.index)
                         }
                         // Dragging files onto a tab opens it.
-                        FileDropArea {
+                        DropArea {
                             anchors.fill: parent
-                            onFilesEntered: root.currentIndex = tabButton.index
+                            onEntered: root.currentIndex = tabButton.index
                         }
                     }
                 }
@@ -362,60 +358,29 @@ Window {
 
     Item {
         id: pages
-        enabled: !root.inputBlocked
         anchors { left: parent.left; right: parent.right; top: strip.bottom; bottom: parent.bottom }
     }
 
     ProgressPanel {
-        enabled: !root.inputBlocked
         anchors { right: parent.right; bottom: parent.bottom; margins: 16; bottomMargin: 40 }
         z: 50
         onShowDeletionResults: id => {
             const dialog = report.get()
             dialog.entries = Ops.deletionResults(id)
-            root.openPrompt(dialog)
+            dialog.open()
         }
     }
 
-    // A transfer can ask a second question during the exit animation
-    // or an unrelated operation can fail above a pending conflict.
-    // Keep the underlying prompt disabled until the top one is gone.
-    property var prompts: []
-    readonly property Item activePrompt: prompts.length ? prompts[prompts.length - 1] : null
-    readonly property bool inputBlocked: !!activePrompt || menuLayer.visible
-    property Item renameOwner: null
-
-    function openPrompt(dialog) {
-        const others = prompts.filter(item => item !== dialog)
-        dialog.z = others.length ? others[others.length - 1].z + 1 : 1000
-        prompts = others.concat([dialog])
-        dialog.open()
-    }
-
-    function promptClosed(dialog) {
-        const wasTop = activePrompt === dialog
-        prompts = prompts.filter(item => item !== dialog)
-        if (!wasTop) return
-        if (activePrompt && !activePrompt.closing)
-            activePrompt.open()
-        else if (!activePrompt && menuLayer.visible && menuLayer.panels.length)
-            menuLayer.panels[menuLayer.panels.length - 1].forceActiveFocus()
-    }
-
-    // Build each prompt once. A reentrant answer must reach the same
-    // instance even when the previous question has started to close.
+    // Build a prompt on first use and keep that instance for the window.
+    // Reentrant answers must reach the same dialog during its exit. Parent
+    // it beside the menu so the input scope also sets their stacking order.
     component Prompt: QtObject {
         default property Component source
         property Item instance
 
         function get() {
-            if (!instance) {
+            if (!instance)
                 instance = source.createObject(root.contentItem)
-                instance.enabled = Qt.binding(() => root.activePrompt === instance)
-                instance.visibleChanged.connect(() => {
-                    if (!instance.visible) root.promptClosed(instance)
-                })
-            }
             return instance
         }
     }
@@ -423,6 +388,7 @@ Window {
     Prompt {
         id: report
         DeletionReport {
+            fallbackFocus: root.current ? root.current.focusTarget : null
             onShowFolder: folder => root.newTab(folder, "")
         }
     }
@@ -430,23 +396,15 @@ Window {
     property var recovered: []
     function offerRecovery() {
         if (!inputBlocked && recovered.length > 0)
-            openPrompt(recovery.get())
+            recovery.get().open()
     }
-    onInputBlockedChanged: {
-        if (inputBlocked) return
-        const owner = renameOwner
-        renameOwner = null
-        if (owner && owner === current)
-            owner.afterError()
-        else if (current && !current.renamingPath)
-            current.focusView()
-        Qt.callLater(offerRecovery)
-    }
+    onInputBlockedChanged: if (!inputBlocked) Qt.callLater(offerRecovery)
 
     Prompt {
         id: recovery
         Dialog {
             objectName: "interruptedDeletion"
+            fallbackFocus: root.current ? root.current.focusTarget : null
             title: qsTr("An earlier deletion was interrupted")
             text: qsTr("Review the remaining items before moving or deleting them.")
             buttons: [{ text: qsTr("Review"), accent: true, value: "review" },
@@ -463,6 +421,7 @@ Window {
     Prompt {
         id: activeTransfersDialog
         Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
             title: qsTr("File transfer in progress")
             text: qsTr("Files are still being copied or moved. Keep File Explorer open until they finish, or cancel the transfer first.")
             buttons: [{ text: qsTr("Keep copying"), accent: true, value: "ok" }]
@@ -472,9 +431,9 @@ Window {
     function showError(message, renameOwner) {
         const dialog = errorDialog.get()
         if (renameOwner)
-            root.renameOwner = renameOwner
+            dialog.renameOwner = renameOwner
         dialog.text = message
-        openPrompt(dialog)
+        dialog.open()
     }
     property var confirmAction: null
     function confirm(title, text, yes, action) {
@@ -483,7 +442,7 @@ Window {
         dialog.text = text
         dialog.buttons = [{ text: yes, accent: true, value: "yes" }, { text: qsTr("Cancel"), value: "cancel" }]
         confirmAction = action
-        openPrompt(dialog)
+        dialog.open()
     }
     Connections {
         target: Ops
@@ -498,18 +457,27 @@ Window {
             dialog.text = count === 1
                 ? qsTr("The destination already has a file named \"%1\".").arg(firstName)
                 : qsTr("The destination already has %1 files with the same name (\"%2\" and others).").arg(count).arg(firstName)
-            root.openPrompt(dialog)
+            dialog.open()
         }
     }
     Prompt {
         id: errorDialog
         Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
             title: qsTr("File Explorer")
+            property Item renameOwner: null
+            onDismissed: {
+                const owner = renameOwner
+                renameOwner = null
+                if (owner && owner === root.current && !root.inputBlocked)
+                    owner.afterError()
+            }
         }
     }
     Prompt {
         id: confirmDialog
         Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
             onChosen: value => {
                 const action = root.confirmAction
                 root.confirmAction = null
@@ -521,6 +489,7 @@ Window {
     Prompt {
         id: conflictDialog
         Dialog {
+            fallbackFocus: root.current ? root.current.focusTarget : null
             objectName: "fileConflict"
             dialogWidth: 600
             buttons: [
@@ -536,9 +505,9 @@ Window {
     // The right-click menus: the shell's, inside this window.
     MenuStack {
         id: menuLayer
-        enabled: !root.activePrompt
-        z: 100
+        hiddenEntries: Style.hiddenMenuEntries
         anchors.fill: parent
         fill: Theme.flyout
+        fallbackFocus: root.current ? root.current.focusTarget : null
     }
 }

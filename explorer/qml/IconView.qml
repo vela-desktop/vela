@@ -74,7 +74,6 @@ FolderView {
             // Some GridViews (including Qt 6.7 and 6.8) reassign an index
             // on a jump beyond the cache without emitting pooled or reused.
             // Suppress the old cell's fade until the new roles have arrived.
-            property bool pooled: false
             animated: false
             Component.onCompleted: animated = true
             GridView.onPooled: { pooled = true; animated = false }
@@ -90,36 +89,33 @@ FolderView {
             icon.x: small ? 10 : (width - icon.width) / 2
             icon.y: small ? (height - icon.height) / 2 : 8
             icon.size: icons.iconSize
-            Text {
+            RoleText {
+                role: cell.small ? RoleText.Body : RoleText.Detail
                 visible: !cell.editing
                 x: cell.small ? 34 : 6
                 y: cell.small ? (parent.height - height) / 2 : cell.icon.y + cell.icon.height + 6
                 width: cell.small ? parent.width - 40 : parent.width - 12
                 text: cell.name
-                textFormat: Text.PlainText
                 color: Theme.text
                 opacity: cell.isCut ? 0.6 : 1
-                font.pixelSize: cell.small ? Theme.fontBody : Theme.fontCaption + 1
                 horizontalAlignment: cell.small ? Text.AlignLeft : Text.AlignHCenter
                 wrapMode: cell.small ? Text.NoWrap : Text.Wrap
                 maximumLineCount: cell.small ? 1 : 2
                 elide: cell.small ? Text.ElideRight : Text.ElideMiddle
             }
         }
+    }
 
-        BodyText {
-            visible: icons.model.count === 0 && !icons.model.loading
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: 24
-            text: icons.model.search !== "" ? qsTr("No items match your search.") : icons.model.exists ? qsTr("This folder is empty.") : qsTr("Can't find this folder.")
-            color: Theme.textSecondary
-        }
+    FolderStatus {
+        folder: icons.model
+        tab: icons.tab
+        anchors { left: grid.left; right: grid.right; top: grid.top; margins: Theme.pageInset }
     }
 
     TouchScroll {
         id: touchScroll
         viewport: grid
-        enabled: !icons.tab.quickPeekVisible
+        enabled: icons.chooser || !icons.tab.quickPeekVisible
         bars: [scrollBar]
     }
     ScrollBar {

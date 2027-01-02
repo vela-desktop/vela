@@ -202,7 +202,7 @@ finally:
             self.assertEqual(result['metrics']['actions'], 105)
             rows = [json.loads(line) for line in (source/'vela-measure-input.jsonl').read_text().splitlines()]
             injections = json.loads((source/'vela-measure-input.injections.json').read_text())
-            self.assertEqual(input_metrics(rows, injections)['actions'], 100)
+            self.assertEqual(input_metrics(rows, injections, physical_output_required=False)['actions'], 100)
 
     def test_p2_complete_motion_budget_uses_real_feedback(self):
         with Session(size="1280x720@60") as session:

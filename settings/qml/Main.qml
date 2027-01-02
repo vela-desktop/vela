@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Window
 import Vela.Controls
 
 // The Settings window, like Windows 11: account, search and sections on the
 // left; the page on the right, with its path in the title.
-Window {
+AppWindow {
     id: root
     readonly property var preferences: Prefs
     width: 1100
@@ -16,17 +18,10 @@ Window {
     minimumHeight: 500
     visible: false // main.cpp registers the toplevel before showing it
     title: qsTr("Settings")
-    color: Effects.blurAvailable ? Theme.background : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
-
-    // A theme's see-through background (Window Glass) is glass: the
-    // compositor blurs what is behind the window. Vela's own is opaque and
-    // asks for nothing.
-    readonly property var glass: Theme.background.a < 1 ? [Qt.rect(0, 0, width, height)] : []
-    onGlassChanged: Effects.setBlur(root, glass)
+    allowGlass: true
 
     property bool seenInactive: false
     onActiveChanged: {
-        Theme.windowActive = active
         if (!active) {
             seenInactive = true
         } else if (seenInactive) {
@@ -116,7 +111,9 @@ Window {
 
     // Themes and styles apply at a click: what changed, with Undo (UndoBar).
     function offerUndo(text, undo) {
-        undoBar.offer(text, undo)
+        undoBar.active = true
+        const bar = undoBar.item as UndoBar
+        bar.offer(text, undo)
     }
 
     // What the page opened by navigate() should show (open, scroll to, focus):
@@ -130,12 +127,7 @@ Window {
             name = "home"
         }
         reveal = ""
-        if (!fromHistory && (name !== current || history.length === 0)) {
-            const h = history.slice(0, historyIndex + 1)
-            h.push(name)
-            history = h
-            historyIndex = h.length - 1
-        }
+        if (!fromHistory) history.visit(name)
         current = name
         search.text = ""
         reveal = what || ""
@@ -144,20 +136,13 @@ Window {
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
     // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
-    property var history: [initialPage]
-    property int historyIndex: 0
-    function back() {
-        if (historyIndex > 0) {
-            historyIndex--
-            navigate(history[historyIndex], true)
-        }
+    LocationHistory {
+        id: history
+        initial: root.initialPage
+        onRevisited: key => root.navigate(key, true)
     }
-    function forward() {
-        if (historyIndex < history.length - 1) {
-            historyIndex++
-            navigate(history[historyIndex], true)
-        }
-    }
+    function back() { history.back() }
+    function forward() { history.forward() }
     NavigationShortcuts {
         onBack: root.back()
         onForward: root.forward()
@@ -169,19 +154,17 @@ Window {
     function showCredentialSetup() {
         root.preferences.reload()
         root.navigate("system")
-        if (credentialSetupDialog.choiceNeeded) {
-            credentialSetupDialog.open()
-        }
+        root.promptIfNeeded()
     }
 
-    Component.onCompleted: {
-        if (glass.length) {
-            Effects.setBlur(root, glass)
-        }
-        if (Router.initialPage === "credential-setup" && credentialSetupDialog.choiceNeeded) {
-            credentialSetupDialog.open()
-        }
+    function promptIfNeeded() {
+        if (!root.preferences.secretBackendChoiceNeeded) return
+        if (!credentialSetupDialog)
+            credentialSetupDialog = setupComponent.createObject(root.contentItem)
+        credentialSetupDialog.open()
     }
+
+    Component.onCompleted: if (Router.initialPage === "credential-setup") root.promptIfNeeded()
 
     Connections {
         target: Router
@@ -209,6 +192,9 @@ Window {
     // --- navigation on the left ---
     Item {
         id: nav
+        // Accessibility actions can reach both panes through a modal scrim.
+        // Re-enable them as soon as the prompt hides, before it restores focus.
+        enabled: !root.credentialSetupDialog?.visible
         x: 0
         y: 0
         width: 296
@@ -225,24 +211,24 @@ Window {
                 height: 64
                 radius: 32
                 color: Theme.accentFill
-                Text {
+                RoleText {
+                    role: RoleText.Initial
                     anchors.centerIn: parent
                     text: About.userName.charAt(0).toUpperCase()
                     color: Theme.accentText
-                    font.pixelSize: 26
-                    font.weight: Font.DemiBold
                 }
             }
             Column {
                 anchors.verticalCenter: parent.verticalCenter
                 width: nav.width - 32 - 64 - 14
-                BodyText {
+                RoleText {
+                    role: RoleText.Label
                     width: parent.width
                     text: About.userName
-                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
-                CaptionText {
+                RoleText {
+                    role: RoleText.Caption
                     text: qsTr("Local account")
                 }
             }
@@ -269,24 +255,22 @@ Window {
             }
         }
 
-        ListView {
+        NavigationPane {
             id: sectionList
             anchors { top: search.bottom; topMargin: 12; left: parent.left; right: parent.right; bottom: parent.bottom }
-            leftMargin: 8
-            rightMargin: 8
-            interactive: contentHeight > height
-            boundsBehavior: Flickable.StopAtBounds
-            WheelScroll {}
-            model: root.sections
-            spacing: 2
-            delegate: NavigationEntry {
-                required property string modelData
-                objectName: "navigation:" + modelData
-                width: sectionList.width - 16
-                title: root.pages[modelData].title
-                icon: root.pages[modelData].icon
-                selected: root.section === modelData
-                onActivated: root.navigate(modelData)
+            verticalInset: 4
+            Repeater {
+                model: root.sections
+                delegate: NavigationRow {
+                    required property string modelData
+                    pane: sectionList
+                    destination: modelData
+                    objectName: "navigation:" + modelData
+                    text: root.pages[modelData].title
+                    icon.name: root.pages[modelData].icon
+                    selected: root.section === modelData
+                    onActivated: root.navigate(modelData)
+                }
             }
         }
 
@@ -343,33 +327,40 @@ Window {
     }
 
     // --- the page ---
-    Item {
+    PageLayout {
         id: content
+        enabled: !root.credentialSetupDialog?.visible
         anchors { left: nav.right; top: parent.top; bottom: parent.bottom; right: parent.right; leftMargin: 20 }
 
-        PageHeader {
+        header: PageHeader {
             id: header
             y: 20
+            width: Math.max(0, parent.width - 24)
+            menus: headingMenus
             crumbs: root.crumbs
             maximumWidth: content.width - 24
             onNavigate: name => root.navigate(name)
         }
 
-        Card {
+        commands: Card {
             id: saveErrorCard
-            visible: Prefs.saveError !== ""
-            anchors { top: header.bottom; topMargin: 16; left: parent.left; right: parent.right; rightMargin: 24 }
+            visible: root.preferences.saveError !== ""
+            y: Theme.inset
+            width: Math.max(0, parent.width - Theme.pageInset)
             icon: "dialog-warning"
             title: qsTr("Could not save settings")
-            description: Prefs.saveError
+            description: root.preferences.saveError
         }
 
-        Loader {
+        body: Loader {
             id: pageLoader
-            anchors { top: saveErrorCard.visible ? saveErrorCard.bottom : header.bottom; topMargin: 20; left: parent.left; right: parent.right; bottom: parent.bottom }
+            anchors { fill: parent; topMargin: 20 }
             source: Qt.resolvedUrl(root.pages[root.current].file)
             onLoaded: {
-                item.opacity = 0
+                const page = pageLoader.item as Item
+                if (!page)
+                    return
+                page.opacity = 0
                 slide.y = 24 * Theme.motion
                 enter.restart()
             }
@@ -377,41 +368,52 @@ Window {
             ParallelAnimation {
                 id: enter
                 NumberAnimation { target: pageLoader.item; property: "opacity"; to: 1; duration: Theme.normal }
-                Eased { target: slide; property: "y"; to: 0; duration: Theme.long }
+                Eased { target: slide; property: "y"; to: 0; duration: Theme.longDuration }
             }
         }
 
-        UndoBar {
+        overlay: Loader {
             id: undoBar
-            maximumWidth: Math.min(560, pageLoader.width - 32)
-            width: implicitWidth
-            height: implicitHeight
-            anchors { horizontalCenter: pageLoader.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
+            active: false
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Theme.pageInset }
+            sourceComponent: UndoBar {
+                maximumWidth: Math.min(560, pageLoader.width - 32)
+                width: implicitWidth
+                height: implicitHeight
+            }
         }
     }
+    MenuStack {
+        id: headingMenus
+        anchors.fill: parent
+        fallbackFocus: search
+    }
+
     // TEMPORARY until Vela Secrets: explicit provider selection on every
     // login while both providers are installed and secret-backend is unset.
     // Neither Enter nor dismissing this dialog silently chooses one.
-    Dialog {
-        id: credentialSetupDialog
-        objectName: "credentialSetupDialog"
-        readonly property bool choiceNeeded: root.preferences.secretBackendChoiceNeeded
-        onChoiceNeededChanged: if (!choiceNeeded) close()
-        parent: root.contentItem
-        dialogWidth: 560
-        title: qsTr("Choose your password manager")
-        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
-            .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
-        buttons: [
-            { text: qsTr("KWallet (KDE)"), value: "kwallet" },
-            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome" },
-            { text: qsTr("Decide later"), value: "cancel" }
-        ]
-        onChosen: value => {
-            if (value === "kwallet" || value === "gnome") {
-                root.preferences.secretBackend = value
-                // Failed writes are reported by the visible Settings page;
-                // no persisted key means the prompt returns on next login.
+    property Dialog credentialSetupDialog
+    Component {
+        id: setupComponent
+        Dialog {
+            objectName: "credentialSetupDialog"
+            readonly property bool choiceNeeded: root.preferences.secretBackendChoiceNeeded
+            onChoiceNeededChanged: if (!choiceNeeded) close()
+            dialogWidth: 560
+            title: qsTr("Choose your password manager")
+            text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
+                .arg(root.preferences.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
+            buttons: [
+                { text: qsTr("KWallet (KDE)"), value: "kwallet" },
+                { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome" },
+                { text: qsTr("Decide later"), value: "cancel" }
+            ]
+            onChosen: value => {
+                if (value === "kwallet" || value === "gnome") {
+                    root.preferences.secretBackend = value
+                    // Failed writes are reported by the visible Settings page;
+                    // no persisted key means the prompt returns on next login.
+                }
             }
         }
     }

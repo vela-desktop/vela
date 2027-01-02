@@ -2873,6 +2873,13 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     </message>
 </context>
 <context>
+    <name>PageHeader</name>
+    <message>
+        <source>Parent pages</source>
+        <translation>Pagine superiori</translation>
+    </message>
+</context>
+<context>
     <name>PersonalizationPage</name>
     <message>
         <source>Select a theme to apply</source>
@@ -4483,8 +4490,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Dal tema, come lo disegna %1</translation>
     </message>
     <message>
-        <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation>&quot;%1&quot; non è installato: è in uso l&apos;aspetto del tema</translation>
+        <source>&quot;%1&quot; isn&apos;t installed</source>
+        <translation>«%1» non è installato</translation>
     </message>
 </context>
 <context>
@@ -4496,14 +4503,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>%1 is in use</source>
         <translation>%1 è in uso</translation>
-    </message>
-    <message>
-        <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation>&quot;%1&quot; non è installato</translation>
-    </message>
-    <message>
-        <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation>vela.conf indica uno stile che Vela non trova, quindi è in uso l&apos;aspetto del tema. Scegline uno qui sotto</translation>
     </message>
     <message>
         <source>From the theme</source>
@@ -4528,6 +4527,22 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Open folder</source>
         <translation>Apri cartella</translation>
+    </message>
+    <message>
+        <source>Check the selected theme and styles</source>
+        <translation>Controlla il tema e gli stili selezionati</translation>
+    </message>
+    <message>
+        <source>Check this style and its parent files</source>
+        <translation>Controlla questo stile e i file da cui eredita le proprietà</translation>
+    </message>
+    <message>
+        <source>Choose another style or check the files listed under Themes</source>
+        <translation>Scegli un altro stile o controlla i file elencati in Temi</translation>
+    </message>
+    <message>
+        <source>Vela could not load &quot;%1&quot;</source>
+        <translation>Vela non ha potuto caricare «%1»</translation>
     </message>
 </context>
 <context>
@@ -4966,6 +4981,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <source>Original author: %1</source>
         <translation>Autore originale: %1</translation>
     </message>
+    <message>
+        <source>Check the selected styles to use %1</source>
+        <translation>Controlla gli stili selezionati per usare %1</translation>
+    </message>
+    <message>
+        <source>Check this theme and its parent files</source>
+        <translation>Controlla questo tema e i file da cui eredita le proprietà</translation>
+    </message>
 </context>
 <context>
     <name>ThemeInUseCard</name>
@@ -5093,10 +5116,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>&quot;%1&quot; non è installato</translation>
     </message>
     <message>
-        <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation>vela.conf indica un tema che Vela non trova: si usa l&apos;aspetto di Vela</translation>
-    </message>
-    <message>
         <source>This theme has problems</source>
         <translation>Questo tema ha dei problemi</translation>
     </message>
@@ -5147,6 +5166,22 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>In pixels at 100% scale, one of the sizes the cursor theme is drawn at</source>
         <translation>In pixel al 100% di scala, una delle dimensioni in cui è disegnato il tema del cursore</translation>
+    </message>
+    <message>
+        <source>The file could not be read</source>
+        <translation>Impossibile leggere il file</translation>
+    </message>
+    <message>
+        <source>This style is missing</source>
+        <translation>Questo stile non è disponibile</translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until the file is available</source>
+        <translation>Vela mantiene l’ultimo aspetto funzionante finché il file non sarà disponibile</translation>
+    </message>
+    <message>
+        <source>Vela keeps the last working appearance until these files are fixed</source>
+        <translation>Vela mantiene l’ultimo aspetto funzionante finché questi file non saranno corretti</translation>
     </message>
 </context>
 <context>

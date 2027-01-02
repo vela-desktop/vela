@@ -41,8 +41,9 @@ Rectangle {
             below + height + margin <= host.height || above < margin ? below : above))
         return true
     }
-    onHoveredChanged: {
-        if (hovered && text !== "") delay.restart()
+    readonly property bool eligible: hovered && Navigation.hoverAllowed && text !== ""
+    onEligibleChanged: {
+        if (eligible) delay.restart()
         else dismiss()
     }
 
@@ -68,6 +69,6 @@ Rectangle {
     Timer {
         id: delay
         interval: 600
-        onTriggered: tip.visible = tip.place()
+        onTriggered: tip.visible = tip.eligible && tip.place()
     }
 }

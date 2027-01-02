@@ -4,8 +4,8 @@
 #pragma once
 
 #include "fileidentity.h"
+#include "listdiff.h"
 
-#include <QAbstractListModel>
 #include <QByteArray>
 #include <QDateTime>
 #include <QFileSystemWatcher>
@@ -24,7 +24,7 @@ class AppModel;
 // (XDG_DESKTOP_DIR, such as ~/Desktop) plus the Recycle Bin, in a grid filled
 // by columns from the top left corner. Icons moved by hand stay where they are
 // (saved), until sorted.
-class DesktopModel : public QAbstractListModel {
+class DesktopModel : public ListDiff::Model {
     Q_OBJECT
     Q_PROPERTY(QString directory READ directory CONSTANT)
     // View: 0 large icons, 1 medium, 2 small.
@@ -94,9 +94,8 @@ public:
     // Sorts (Sort by): icons line up again in that order.
     Q_INVOKABLE void sortBy(int mode);
     Q_INVOKABLE void refresh() { reload(); }
-    // Dragged there (logical coordinates of the area): it snaps to the nearest
-    // free cell with "Align icons to grid".
-    Q_INVOKABLE void moveTo(const QString& path, qreal x, qreal y);
+    // Move the entire selection by one logical offset before snapping to the grid.
+    Q_INVOKABLE void moveIcons(const QStringList& paths, qreal dx, qreal dy);
 
     Q_INVOKABLE void open(const QStringList& paths);
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
@@ -158,6 +157,8 @@ private:
         qint64 size = 0;
         QDateTime modified;
         QPointF position; // chosen by hand (saved); (-1, -1): none
+        QPointF cell; // displayed position, moves with the row
+        bool operator==(const Item&) const = default;
     };
     struct UndoStep {
         QString label; // "Rename", "Delete", "New", "Paste"
@@ -171,8 +172,9 @@ private:
     };
 
     void reload();
-    void layout(bool notify = true);
-    void savePosition(const QString& name, const QPointF& position);
+    void updateItems(QList<Item> items);
+    void arrange(QList<Item>& items) const;
+    void layout(const QSet<QString>& moved = {});
     QPointF cellPosition(int column, int row) const;
     int rows() const;
     QString uniqueName(const QString& name) const;
@@ -188,7 +190,6 @@ private:
     QObject* m_trashSelection;
     QString m_dir;
     QList<Item> m_items;
-    QList<QPointF> m_layout; // where each icon shows
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer;
     int m_iconSize = 1;

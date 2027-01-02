@@ -216,6 +216,14 @@ class PrivateInventory(unittest.TestCase):
         with patch.object(resources.os, 'getpid', return_value=44):
             return resources.snapshot(1001, proc=self.fixture.proc, cgroup=self.fixture.cg, private_slice=SLICE)
 
+    def test_controller_and_reaped_children_have_independent_user_and_system_counters(self):
+        readings = {resources.resource.RUSAGE_SELF: Mock(ru_utime=.5, ru_stime=.25),
+                    resources.resource.RUSAGE_CHILDREN: Mock(ru_utime=1, ru_stime=.5)}
+        with patch.object(resources.resource, 'getrusage', side_effect=readings.__getitem__):
+            sample = self.snapshot()
+        self.assertEqual(sample['collector_cpu_seconds'], .75)
+        self.assertEqual(sample['collector_children_cpu_seconds'], 1.5)
+
     def test_private_slice_filters_memory_and_cpu_before_sampling_and_requires_explicit_audit(self):
         row = self.snapshot()
         self.assertEqual(row['cpu_usage_usec'], 700000)

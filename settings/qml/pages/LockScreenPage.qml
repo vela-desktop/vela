@@ -34,7 +34,12 @@ Page {
                     readonly property string clockFormat: page.prefs.timeFormat + Dates.fullDayMonth
                     onClockFormatChanged: ++revision
                     // The lock follows the shell mode even when Settings stays in the app mode.
-                    source: "image://lockpreview/" + (Style.shellLight ? "light/" : "dark/") + revision
+                    // QML can run before the provider's C++ slots on the same
+                    // signal. Start the loader only after the snapshot is ready.
+                    Binding on source {
+                        delayed: true
+                        value: "image://lockpreview/" + (Style.shellLight ? "light/" : "dark/") + preview.revision
+                    }
                     cache: false
                     asynchronous: true
                     Accessible.role: Accessible.Graphic
@@ -51,6 +56,7 @@ Page {
                     Connections {
                         target: Style
                         function onChanged() { ++preview.revision }
+                        function onPreviewThemeChanged() { ++preview.revision }
                         function onSystemFontChanged() { ++preview.revision }
                     }
                 }

@@ -5,17 +5,17 @@ import QtQuick
 
 // A folder tile rejects a drag of itself. Check again at drop because
 // a view can reuse the tile while the pointer stays over it.
-FileDropArea {
+DropArea {
     required property var operations
     required property string destination
     property string excludeUrl
 
     anchors.fill: parent
-    onFilesEntered: drag => {
-        if (excludeUrl && drag.urls.some(u => u.toString() === excludeUrl))
+    onEntered: drag => {
+        if (!drag.hasUrls || (excludeUrl && drag.urls.some(u => u.toString() === excludeUrl)))
             drag.accepted = false
     }
-    onFilesDropped: drop => {
+    onDropped: drop => {
         const urls = drop.urls.map(u => u.toString())
         if (excludeUrl && urls.includes(excludeUrl)) return
         const act = operations.dropActionFromModifiers()

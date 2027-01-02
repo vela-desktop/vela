@@ -14,9 +14,10 @@
 #include <QSettings>
 
 #include <algorithm>
+#include <utility>
 
 TaskbarModel::TaskbarModel(AppModel* apps, ForeignToplevelManager* windows, QObject* parent)
-    : QAbstractListModel(parent)
+    : ListDiff::Model(parent)
     , m_apps(apps)
     , m_windows(windows)
 {
@@ -32,7 +33,7 @@ TaskbarModel::TaskbarModel(AppModel* apps, ForeignToplevelManager* windows, QObj
 
 TaskbarModel::TaskbarModel(TaskbarModel* source, Config* config, Workspaces* workspaces, LauncherEntry* launcherEntry,
     const QString& output, QObject* parent)
-    : QAbstractListModel(parent)
+    : ListDiff::Model(parent)
     , m_source(source)
     , m_config(config)
     , m_workspaces(workspaces)
@@ -44,7 +45,7 @@ TaskbarModel::TaskbarModel(TaskbarModel* source, Config* config, Workspaces* wor
     connect(source, &TaskbarModel::itemsChanged, this, &TaskbarModel::rebuild);
     connect(config, &Config::taskbarChanged, this, &TaskbarModel::rebuild);
     connect(workspaces, &Workspaces::changed, this, &TaskbarModel::rebuild);
-    connect(launcherEntry, &LauncherEntry::changed, this, &TaskbarModel::rebuild);
+    connect(launcherEntry, &LauncherEntry::changed, this, &TaskbarModel::updateBadges);
     rebuild();
 }
 
@@ -137,89 +138,69 @@ void TaskbarModel::move(int from, int to)
 QList<TaskbarModel::Item> TaskbarModel::buildItems()
 {
     QList<Item> items;
-    const auto findItem = [&](const QString& key) -> Item* {
-        for (Item& item : items) {
-            if (item.key == key) {
-                return &item;
-            }
-        }
-        return nullptr;
-    };
-
-    // Pinned apps. Those not installed are skipped, and the same app can exist
-    // both as a package and as a Flatpak: we keep one. A launcher dropped on
-    // the taskbar is its own (its command may differ), whatever its name.
+    QHash<QString, qsizetype> pins;
+    QHash<QString, qsizetype> pinnedNames;
+    // Keep the first installed version (package or Flatpak) by display
+    // name. A dropped launcher always runs its own command.
     for (const QString& id : std::as_const(m_pinnedIds)) {
-        const QVariantMap entry = m_apps->entry(id);
-        const QString name = entry.value(QStringLiteral("name")).toString();
-        if (name.isEmpty()) {
+        const auto* app = m_apps->find(id);
+        if (!app || app->name.isEmpty() || pins.contains(id)) {
             continue;
         }
-        const bool duplicate = !AppModel::isImportedLauncher(id)
-            && std::any_of(items.cbegin(), items.cend(),
-                [&](const Item& item) { return item.name == name && !AppModel::isImportedLauncher(item.desktopId); });
-        if (!duplicate) {
-            items.append({ id, id, name, entry.value(QStringLiteral("iconName")).toString(), true, {} });
+        if (!AppModel::isImportedLauncher(id)) {
+            if (pinnedNames.contains(app->name)) {
+                continue;
+            }
+            pinnedNames.insert(app->name, items.size());
         }
+        pins.insert(id, items.size());
+        items.append({ id, id, app->name, app->icon, true, {} });
     }
-    const qsizetype pinnedCount = items.size();
 
-    // Open windows, grouped by app. Dialogs stay under the main window, they
-    // don't have a button of their own.
-    QList<Item> running;
+    // Group in one pass. Keep the order chosen by the user, then append
+    // previously unseen keys in the order their first window appeared.
+    QHash<QString, Item> running;
+    QStringList opened;
     for (ForeignToplevel* window : m_windows->windows()) {
         if (window->parentWindow) {
             continue;
         }
-        const QString desktopId = m_apps->findDesktopId(window->appId);
-        const QString key = desktopId.isEmpty() ? QStringLiteral("app:") + window->appId : desktopId;
-
-        Item* item = findItem(key);
-        if (!item && !desktopId.isEmpty() && !AppModel::isImportedLauncher(desktopId)) {
-            // The pinned version of the same app (such as Flatpak vs package).
-            // A launcher dropped on the taskbar runs its own command: it is
-            // never another app's by name, nor another app its.
-            const QString name = m_apps->entry(desktopId).value(QStringLiteral("name")).toString();
-            for (qsizetype i = 0; i < pinnedCount && !item; ++i) {
-                if (items[i].name == name && !AppModel::isImportedLauncher(items[i].desktopId)) {
-                    item = &items[i];
-                }
-            }
+        const auto* app = m_apps->resolveApplication(window->appId);
+        const QString key = app ? app->id : QStringLiteral("app:") + window->appId;
+        qsizetype row = pins.value(key, -1);
+        if (row < 0 && app && !AppModel::isImportedLauncher(key)) {
+            row = pinnedNames.value(app->name, -1);
         }
-        if (!item) {
-            for (Item& other : running) {
-                if (other.key == key) {
-                    item = &other;
-                }
-            }
+        if (row >= 0) {
+            items[row].windows.append(window);
+            continue;
         }
-        if (!item) {
-            Item fresh { key, desktopId, window->title, windowThemeName(window->appId), false, {} };
-            if (!desktopId.isEmpty()) {
-                const QVariantMap entry = m_apps->entry(desktopId);
-                fresh.name = entry.value(QStringLiteral("name")).toString();
-                fresh.icon = entry.value(QStringLiteral("iconName")).toString();
-            }
-            running.append(fresh);
-            item = &running.last();
+        auto it = running.find(key);
+        if (it == running.end()) {
+            opened.append(key);
+            it = running.insert(key,
+                Item { key, app ? app->id : QString(), app ? app->name : window->title,
+                    app ? app->icon : windowThemeName(window->appId), false, {} });
         }
-        item->windows.append(window);
+        it->windows.append(window);
     }
 
-    // Unpinned apps keep the place they had when they appeared.
-    for (const Item& item : std::as_const(running)) {
-        if (!m_unpinnedOrder.contains(item.key)) {
-            m_unpinnedOrder.append(item.key);
+    m_unpinnedOrder.removeIf([&](const QString& key) { return !running.contains(key); });
+    for (const auto& key : std::as_const(m_unpinnedOrder)) {
+        items.append(running.take(key));
+    }
+    for (const auto& key : std::as_const(opened)) {
+        if (running.contains(key)) {
+            m_unpinnedOrder.append(key);
+            items.append(running.take(key));
         }
     }
-    m_unpinnedOrder.removeIf([&](const QString& key) {
-        return std::none_of(running.cbegin(), running.cend(), [&](const Item& item) { return item.key == key; });
-    });
-    std::sort(running.begin(), running.end(), [&](const Item& a, const Item& b) {
-        return m_unpinnedOrder.indexOf(a.key) < m_unpinnedOrder.indexOf(b.key);
-    });
 
-    items.append(running);
+    for (Item& item : items) {
+        item.badgeGroup = LauncherEntry::badgeGroup(item.desktopId);
+        item.hasWindows = !item.windows.isEmpty();
+        item.captureWindowRoles();
+    }
     return items;
 }
 
@@ -242,11 +223,9 @@ QList<TaskbarModel::Item> TaskbarModel::filteredItems() const
         }
     }
     for (Item& item : items) {
-        const auto badge = m_launcherEntry->badge(item.desktopId);
-        item.badgeCount = m_config->taskbarBadges() ? badge.count : 0;
-        item.progress = m_config->taskbarProgress() ? badge.progress : -1;
-        const bool urgent = m_config->taskbarAttention() && badge.urgent;
-        item.attention = urgent && item.pinned && item.windows.isEmpty();
+        readBadge(item);
+        item.attention = item.urgent && item.pinned && item.windows.isEmpty();
+        const auto count = item.windows.size();
         item.windows.removeIf([&](const ForeignToplevel* window) {
             const QString output = m_workspaces->outputOf(window->identifier);
             if (displayFilter && !output.isEmpty() && output != m_output) {
@@ -257,13 +236,16 @@ QList<TaskbarModel::Item> TaskbarModel::filteredItems() const
                 item.attentionTarget = target;
                 return false;
             }
-            if (urgent) {
+            if (item.urgent) {
                 item.attention = true;
                 return false;
             }
             const int desktop = m_workspaces->workspaceOf(window->identifier);
             return desktopFilter && desktop >= 0 && desktop != m_workspaces->current();
         });
+        if (count != item.windows.size()) {
+            item.captureWindowRoles();
+        }
     }
     items.removeIf([](const Item& item) { return !item.pinned && item.windows.isEmpty(); });
     return items;
@@ -293,50 +275,135 @@ ForeignToplevel* TaskbarModel::attentionWindow(const Item& item) const
     return nullptr;
 }
 
+void TaskbarModel::Item::captureWindowRoles()
+{
+    windowActive = false;
+    activeWindowId.clear();
+    windowIds.clear();
+    for (const auto* window : std::as_const(windows)) {
+        if (!windowActive && window->activated) {
+            windowActive = true;
+            activeWindowId = window->identifier;
+        }
+        if (!window->identifier.isEmpty()) {
+            windowIds.append(window->identifier);
+        }
+    }
+
+    // Icons use activation order. Previews and cycling keep opening order.
+    iconWindowIds = windowIds;
+    if (windowIds.size() > 1) {
+        auto recent = windows;
+        std::stable_sort(recent.begin(), recent.end(),
+            [](const auto* a, const auto* b) { return a->lastActivated > b->lastActivated; });
+        iconWindowIds.clear();
+        for (const auto* window : std::as_const(recent)) {
+            if (!window->identifier.isEmpty()) {
+                iconWindowIds.append(window->identifier);
+            }
+        }
+    }
+}
+
+QList<int> TaskbarModel::Item::changedRoles(const Item& next) const
+{
+    QList<int> roles;
+    if (name != next.name) roles << Qt::DisplayRole << NameRole;
+    if (icon != next.icon) roles << IconRole;
+    if (iconWindowIds != next.iconWindowIds) roles << IconWindowIdsRole;
+    if (pinned != next.pinned) roles << PinnedRole;
+    if (windows.size() != next.windows.size()) roles << WindowCountRole;
+    if (windowActive != next.windowActive) roles << WindowActiveRole;
+    if (desktopId != next.desktopId) roles << DesktopIdRole;
+    if (windowIds != next.windowIds) roles << WindowIdsRole;
+    if (attention != next.attention) roles << AttentionRole;
+    if (activeWindowId != next.activeWindowId) roles << ActiveWindowIdRole;
+    if (badgeCount != next.badgeCount) roles << BadgeCountRole;
+    if (progress != next.progress) roles << ProgressRole;
+    if (hasWindows != next.hasWindows) roles << HasWindowsRole;
+    return roles;
+}
+
+void TaskbarModel::readBadge(Item& item) const
+{
+    const auto badge = m_launcherEntry->badge(item.desktopId);
+    const auto count = m_config->taskbarBadges() ? badge.count : 0;
+    item.badgeCount = count > 99 ? QStringLiteral("99+") : count > 0 ? QString::number(count) : QString();
+    item.progress = m_config->taskbarProgress() ? badge.progress : -1;
+    item.urgent = m_config->taskbarAttention() && badge.urgent;
+}
+
+void TaskbarModel::updateBadges(const QStringList& groups)
+{
+    // Urgency can bring in a window from another desktop, even an entire
+    // missing button. Counts and progress never affect membership or layout.
+    for (const Item& source : std::as_const(m_source->m_items)) {
+        if (!groups.contains(source.badgeGroup)) {
+            continue;
+        }
+        const int row = rowForKey(source.key);
+        const bool wasUrgent = row >= 0 && m_items.at(row).urgent;
+        Item next = row >= 0 ? m_items.at(row) : source;
+        readBadge(next);
+        if (next.urgent != wasUrgent) {
+            rebuild();
+            return;
+        }
+        if (row >= 0) {
+            const auto roles = m_items.at(row).changedRoles(next);
+            if (!roles.isEmpty()) {
+                m_items[row] = std::move(next);
+                emit dataChanged(index(row), index(row), roles);
+            }
+        }
+    }
+}
+
 void TaskbarModel::rebuild()
 {
     QList<Item> items = m_source ? filteredItems() : buildItems();
-
-    // We update the model with targeted inserts and removals: the taskbar can
-    // animate the button that appears or disappears, without recreating the
-    // others.
-    const auto keyAt = [](const QList<Item>& list, const QString& key) {
-        for (qsizetype i = 0; i < list.size(); ++i) {
-            if (list[i].key == key) {
-                return i;
+    const auto keys = [](const QList<Item>& rows) {
+        QStringList result;
+        result.reserve(rows.size());
+        for (const auto& item : rows) {
+            result.append(item.key);
+        }
+        return result;
+    };
+    const auto from = keys(m_items);
+    const auto to = keys(items);
+    QList<ListDiff::Step> steps;
+    constexpr int maxSteps = 64;
+    if (from != to && !ListDiff::plan(from, to, steps, maxSteps)) {
+        beginResetModel();
+        m_buttonRects.clear();
+        m_items = std::move(items);
+        endResetModel();
+        m_membershipChanged = true;
+    } else {
+        for (const auto& step : std::as_const(steps)) {
+            if (step.kind == ListDiff::Step::Remove) {
+                for (int row = step.first; row <= step.last; ++row) {
+                    m_buttonRects.remove(from.at(row));
+                }
+                m_membershipChanged = true;
             }
         }
-        return qsizetype(-1);
-    };
-    for (qsizetype i = m_items.size() - 1; i >= 0; --i) {
-        if (keyAt(items, m_items[i].key) < 0) {
-            beginRemoveRows({}, int(i), int(i));
-            m_items.removeAt(i);
-            endRemoveRows();
+        applySteps(m_items, steps, items);
+        for (int row = 0; row < items.size(); ++row) {
+            Item& old = m_items[row];
+            const Item& next = items.at(row);
+            m_membershipChanged |= old.windows != next.windows;
+            const auto roles = old.changedRoles(next);
+            old = next;
+            if (!roles.isEmpty()) {
+                emit dataChanged(index(row), index(row), roles);
+            }
         }
     }
-    for (qsizetype i = 0; i < items.size(); ++i) {
-        if (i < m_items.size() && m_items[i].key == items[i].key) {
-            m_items[i] = items[i];
-            continue;
-        }
-        if (keyAt(m_items, items[i].key) > i) {
-            // Order changed (such as newly pinned apps): start over.
-            beginResetModel();
-            m_items = std::move(items);
-            endResetModel();
-            sendButtonRects();
-            emit itemsChanged();
-            return;
-        }
-        beginInsertRows({}, int(i), int(i));
-        m_items.insert(i, items[i]);
-        endInsertRows();
+    if (m_membershipChanged) {
+        scheduleButtonRects();
     }
-    if (!m_items.isEmpty()) {
-        emit dataChanged(index(0), index(int(m_items.size()) - 1));
-    }
-    sendButtonRects(); // the windows just opened must know too
     emit itemsChanged();
 }
 
@@ -364,33 +431,69 @@ void TaskbarModel::setButtonGeometry(int row, QWindow* panel, const QRectF& rect
     if (row < 0 || row >= m_items.size()) {
         return;
     }
-    m_panel = panel;
-    m_buttonRects.insert(m_items.at(row).key, rect.toAlignedRect());
-    sendButtonRects();
+    if (panel != m_panel) {
+        m_panel = panel;
+        m_buttonRects.clear();
+        m_windowsWithRect.clear();
+    }
+    const auto& key = m_items.at(row).key;
+    const auto aligned = rect.toAlignedRect();
+    const auto old = m_buttonRects.constFind(key);
+    if (old != m_buttonRects.cend() && *old == aligned) {
+        return;
+    }
+    m_membershipChanged |= old == m_buttonRects.cend();
+    m_buttonRects.insert(key, aligned);
+    m_dirtyButtons.insert(key);
+    scheduleButtonRects();
+}
+
+void TaskbarModel::scheduleButtonRects()
+{
+    if (m_panel && !m_rectsScheduled) {
+        m_rectsScheduled = true;
+        QMetaObject::invokeMethod(this, &TaskbarModel::sendButtonRects, Qt::QueuedConnection);
+    }
 }
 
 void TaskbarModel::sendButtonRects()
 {
+    m_rectsScheduled = false;
     if (!m_panel) {
         return;
     }
-    QList<QPointer<ForeignToplevel>> shown;
+    const bool reconcile = std::exchange(m_membershipChanged, false);
+    const auto dirty = std::exchange(m_dirtyButtons, {});
+    QSet<ForeignToplevel*> shown;
     for (const Item& item : std::as_const(m_items)) {
+        if (!reconcile && !dirty.contains(item.key)) {
+            continue;
+        }
         const auto rect = m_buttonRects.constFind(item.key);
         if (rect == m_buttonRects.constEnd()) {
             continue;
         }
         for (ForeignToplevel* window : item.windows) {
             window->setButtonRect(m_panel, *rect);
-            shown.append(window);
+            if (reconcile) {
+                shown.insert(window);
+            }
         }
     }
-    for (const auto& window : std::as_const(m_windowsWithRect)) {
-        if (window && !shown.contains(window) && m_windows->windows().contains(window)) {
-            window->setButtonRect(m_panel, {});
+    if (reconcile) {
+        // Only a window still managed but now filtered needs a clear.
+        const auto& windows = m_windows->windows();
+        const QSet<ForeignToplevel*> live(windows.cbegin(), windows.cend());
+        for (const auto& window : std::as_const(m_windowsWithRect)) {
+            if (window && !shown.contains(window) && live.contains(window)) {
+                window->setButtonRect(m_panel, {});
+            }
+        }
+        m_windowsWithRect.clear();
+        for (auto* window : std::as_const(shown)) {
+            m_windowsWithRect.append(window);
         }
     }
-    m_windowsWithRect = std::move(shown);
 }
 
 QVariant TaskbarModel::data(const QModelIndex& index, int role) const
@@ -407,41 +510,14 @@ QVariant TaskbarModel::data(const QModelIndex& index, int role) const
     case PinnedRole: return item.pinned;
     case WindowCountRole: return int(item.windows.size());
     case DesktopIdRole: return item.desktopId;
-    case HasWindowsRole:
-        return !item.windows.isEmpty() || (m_source && m_source->recentWindow(m_source->rowForKey(item.key)));
+    case HasWindowsRole: return item.hasWindows;
     case AttentionRole: return item.attention;
-    case BadgeCountRole:
-        return item.badgeCount > 99 ? QStringLiteral("99+")
-            : item.badgeCount > 0   ? QString::number(item.badgeCount)
-                                    : QString();
+    case BadgeCountRole: return item.badgeCount;
     case ProgressRole: return item.progress;
-    case ActiveWindowIdRole:
-        for (const ForeignToplevel* window : item.windows) {
-            if (window->activated) {
-                return window->identifier;
-            }
-        }
-        return QString();
-    case WindowIdsRole:
-    case IconWindowIdsRole: {
-        // Only this display's visible group, most recent first for icons.
-        // Leave the opening order used by previews and cycling untouched.
-        auto windows = item.windows;
-        if (role == IconWindowIdsRole && windows.size() > 1) {
-            std::stable_sort(windows.begin(), windows.end(),
-                [](const auto* a, const auto* b) { return a->lastActivated > b->lastActivated; });
-        }
-        QStringList ids;
-        for (const ForeignToplevel* window : std::as_const(windows)) {
-            if (!window->identifier.isEmpty()) {
-                ids << window->identifier;
-            }
-        }
-        return ids;
-    }
-    case WindowActiveRole:
-        return std::any_of(item.windows.cbegin(), item.windows.cend(),
-            [](const ForeignToplevel* window) { return window->activated; });
+    case ActiveWindowIdRole: return item.activeWindowId;
+    case WindowIdsRole: return item.windowIds;
+    case IconWindowIdsRole: return item.iconWindowIds;
+    case WindowActiveRole: return item.windowActive;
     default: return {};
     }
 }

@@ -97,6 +97,28 @@ class PrivateP2(unittest.TestCase):
                                Layout(self.root), outputs(target), lambda: None, workload)
         return private_p2.audit(self.root)
 
+    def test_historical_v4_reopens_only_when_all_phases_match(self):
+        self.collect('vela', 'neutral')
+        method = measurements.SPEC_V4['version']
+        for phase in ('responsiveness', 'motion'):
+            path = self.root / phase / 'vela-measurements.json'
+            data = read_json(path)
+            data.update(method=method, spec=measurements.SPEC_V4)
+            metric = 'input' if phase == 'responsiveness' else 'motion'
+            data['scenarios']['neutral'][metric]['method'] = method
+            atomic_json(path, data)
+            if phase == 'responsiveness':
+                with self.assertRaisesRegex(BenchError, 'Unexpected P2 method'):
+                    private_p2.review(self.root, 'vela', 'neutral', method=method)
+            else:
+                atomic_json(self.root / phase / 'vela-measure-neutral-motion.json',
+                            {'status': 'passed', 'metrics': data['scenarios']['neutral'][metric]})
+        saved = private_p2.review(self.root, 'vela', 'neutral', method=method)
+        atomic_json(self.root / 'selftest-result.json', saved)
+        self.assertEqual(private_p2.audit(self.root), saved)
+        with self.assertRaisesRegex(BenchError, 'Unexpected P2 method'):
+            private_p2.review(self.root, 'vela', 'neutral')
+
     def test_vela_sync_neutral_preserves_both_phases_and_rejects_edits(self):
         atomic_json(self.root / 'runtime-profile.json', {'environment': vela_environment(True),
                     'scanout_policy': {'envDisabled': True}, 'gpu_wait_log_verified': True, 'physical_acceptance': False})

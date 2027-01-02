@@ -9,180 +9,153 @@ import Vela.Controls
 // Navigation pane on the left: Home, pinned Quick access folders, This PC
 // with mounted and unmounted drives (UDisks2), and the Recycle Bin. Entries
 // accept file drops.
-Flickable {
-    id: pane
+NavigationPane {
+    id: placesPane
+    property bool chooser: false
+    readonly property var operations: chooser ? null : Ops
+    property var places: Places
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
     signal emptyTrashRequested()
     signal openVolume(string volume) // an unmounted drive: mounted and opened
     signal openVolumeInNewTab(string volume)
-    signal contextMenu(var entries, real x, real y)
+    signal contextMenu(var entries, real x, real y, bool keyboard)
 
-    contentHeight: column.height + 16
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    WheelScroll {}
-
-    // Expressive: M3's navigation drawer item at Vela's 32 rows: the place
-    // in use a full pill of secondary container with its text in Medium, no
-    // bar; the others state layers.
-    component Entry: Fill {
+    component Entry: NavigationRow {
         id: entry
-        readonly property bool expressive: Theme.expressive
-        property string icon
-        property string label
         property string location
         property bool pinned: false
-        property string volume: "" // unmounted drive (udisks)
-        property string device: "" // mounted removable drive: it can be ejected
+        property string volume: ""
+        property string device: ""
         property bool droppable: location.startsWith("/")
         property int indent: 0
-        readonly property bool selected: pane.current === location
-        objectName: "place:" + location
-        width: column.width
-        height: 32
-        radius: expressive ? height / 2 : Theme.radius
-        color: drop.receiving ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-        Accessible.role: Accessible.ListItem
-        Accessible.name: entry.label
 
-        Rectangle {
-            objectName: "selectionBar"
-            visible: entry.selected && !entry.expressive
-            anchors.verticalCenter: parent.verticalCenter
-            width: 3
-            height: 16
-            radius: 1.5
-            color: Theme.accentFill
-        }
-        Icon {
-            x: 12 + entry.indent
-            anchors.verticalCenter: parent.verticalCenter
-            size: 16
-            source: Theme.fileIcons + encodeURIComponent(entry.icon)
-        }
-        BodyText {
-            objectName: "label"
-            x: 38 + entry.indent
-            width: parent.width - x - (entry.pinned ? 28 : 8)
-            anchors.verticalCenter: parent.verticalCenter
-            text: entry.label
-            color: entry.expressive && entry.selected ? Theme.secondaryContainerText : Theme.text
-            font.weight: entry.expressive && entry.selected ? Theme.weightLabel : Font.Normal
-            elide: Text.ElideRight
-        }
-        Text {
+        pane: placesPane
+        destination: volume !== "" ? "volume:" + volume : (pinned ? "pin:" : "place:") + location
+        selected: placesPane.current === location
+        objectName: "place:" + location
+        height: 32
+        leftPadding: 12 + indent
+        spacing: 10
+        restColor: Theme.restLayer
+        selectedColor: Theme.selection
+        hoverColor: Theme.hoverLayer
+        dropHighlight: drop.containsDrag
+        trailing: Icon {
             visible: entry.pinned
-            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-            text: "\u{1F4CC}"
-            font.pixelSize: 10
-            opacity: 0.55
+            name: "window-pin"
+            size: 14
+            opacity: 0.65
         }
+
+        function openMenu(x, y, keyboard) {
+            if (placesPane.chooser) return
+            const p = entry.mapToItem(null, x, y)
+            placesPane.contextMenu(placesPane.entryMenu(entry), p.x, p.y, keyboard)
+        }
+        TouchPress { id: rowTouch; inFlickable: true }
+        touch: rowTouch
+        onHoldMenu: position => openMenu(position.x, position.y, false)
+        onActivated: {
+            if (volume !== "") placesPane.openVolume(volume)
+            else placesPane.navigate(location)
+        }
+        hasMenu: !placesPane.chooser
+        onKeyboardMenu: openMenu(width / 2, height, true)
         MouseArea {
-            id: mouse
-            TouchPress { id: touch; inFlickable: true }
             anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+            acceptedButtons: placesPane.chooser ? Qt.NoButton : Qt.MiddleButton | Qt.RightButton
+            property string start
+            onPressed: start = entry.destination
             onClicked: mouse => {
-                if (touch.touching && touch.moved)
+                if (start !== entry.destination)
                     return
                 if (mouse.button === Qt.MiddleButton) {
-                    if (entry.volume !== "") pane.openVolumeInNewTab(entry.volume)
-                    else pane.openInNewTab(entry.location)
-                } else if (mouse.button === Qt.RightButton || touch.held()) {
-                    const p = entry.mapToItem(null, mouse.x, mouse.y)
-                    pane.contextMenu(pane.entryMenu(entry), p.x, p.y)
-                } else if (entry.volume !== "") {
-                    pane.openVolume(entry.volume)
+                    if (entry.volume !== "") placesPane.openVolumeInNewTab(entry.volume)
+                    else placesPane.openInNewTab(entry.location)
                 } else {
-                    pane.navigate(entry.location)
+                    entry.openMenu(mouse.x, mouse.y, false)
                 }
             }
         }
         FileDrop {
             id: drop
-            enabled: entry.droppable
-            operations: Ops
+            operations: placesPane.operations
             destination: entry.location
+            enabled: !placesPane.chooser && entry.droppable
         }
     }
 
     // An entry's menu: Open, Open in new tab, the pin, Properties.
     function entryMenu(entry) {
+        if (chooser) return []
         const loc = entry.location
         const volume = entry.volume
         const device = entry.device
         if (volume !== "") {
-            const available = () => Places.drives.some(d => d.volume === volume && !d.mounted)
-            return [{ text: qsTr("&Open"), icon: "document-open",
-                get enabled() { return available() },
-                action: () => { if (available()) pane.openVolume(volume) } }]
+            return [{ get text() { return qsTr("&Open") }, icon: "document-open",
+                get enabled() { return placesPane.places.drives.some(d => d.volume === volume && !d.mounted) },
+                action: () => placesPane.openVolume(volume) }]
         }
         const entries = [
-            { text: qsTr("&Open"), icon: "document-open", action: () => pane.navigate(loc) },
-            { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => pane.openInNewTab(loc) },
-            { text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(loc) }
+            { get text() { return qsTr("&Open") }, icon: "document-open", action: () => placesPane.navigate(loc) },
+            { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => placesPane.openInNewTab(loc) },
+            { get text() { return qsTr("Open in new &window") }, icon: "window-new", action: () => placesPane.operations.newWindow(loc) }
         ]
-        if (loc.startsWith("/") && loc !== Places.trash) {
+        if (loc.startsWith("/") && loc !== placesPane.places.trash) {
             entries.push({ separator: true })
-            entries.push(Places.isPinned(loc)
-                ? { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(loc) }
-                : { text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(loc) })
-            entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
+            entries.push(placesPane.places.isPinned(loc)
+                ? { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => placesPane.places.unpin(loc) }
+                : { get text() { return qsTr("Pin to &Quick access") }, icon: "window-pin", action: () => placesPane.places.pin(loc) })
+            entries.push({ get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
             if (device !== "") {
-                const mounted = () => Places.drives.some(d => d.mounted && d.path === loc && d.device === device)
-                entries.push({ text: qsTr("E&ject"), icon: "media-eject",
-                    get enabled() { return mounted() },
-                    action: () => { if (mounted()) Places.eject(device) } })
+                entries.push({ get text() { return qsTr("E&ject") }, icon: "media-eject",
+                    get enabled() { return placesPane.places.drives.some(d => d.mounted && d.path === loc && d.device === device) },
+                    action: () => placesPane.places.eject(device) })
             }
             entries.push({ separator: true })
-            entries.push({ text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([loc]) })
+            entries.push({ get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => placesPane.operations.showProperties([loc]) })
         }
-        if (loc === Places.trash) {
+        if (loc === placesPane.places.trash) {
             entries.push({ separator: true })
-            entries.push({ text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", action: () => pane.emptyTrashRequested() })
+            entries.push({ get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", action: () => placesPane.emptyTrashRequested() })
         }
         return entries
     }
 
-    Column {
-        id: column
-        x: 8
-        y: 8
-        width: pane.width - 16
-        spacing: 2
-
-        Entry { icon: "go-home"; label: qsTr("Home"); location: "home:" }
-        Item { width: 1; height: 8 }
-        Repeater {
-            model: Places.quickAccess
-            delegate: Entry {
-                required property var modelData
-                icon: modelData.icon
-                label: modelData.name
-                location: modelData.path
-                pinned: true
-            }
+    Entry { icon.name: "go-home"; text: qsTr("Home"); location: placesPane.chooser ? placesPane.places.home : "home:" }
+    Item { width: 1; height: 8 }
+    Repeater {
+        model: placesPane.places.quickAccess
+        delegate: Entry {
+            required property var modelData
+            icon.name: modelData.icon
+            text: modelData.name
+            location: modelData.path
+            pinned: true
         }
-        Rectangle { width: parent.width; height: 1; color: Theme.divider }
-        Entry { icon: "computer"; label: qsTr("This PC"); location: "thispc:" }
-        Repeater {
-            model: Places.drives
-            delegate: Entry {
-                required property var modelData
-                icon: modelData.icon
-                label: modelData.name
-                location: modelData.path
-                volume: modelData.volume || ""
-                device: modelData.mounted && modelData.removable ? modelData.device : ""
-                opacity: modelData.mounted ? 1 : 0.7
-                indent: 16
-            }
-        }
-        Entry { icon: "user-home"; label: Places.userName; location: Places.home; indent: 16 }
-        Rectangle { width: parent.width; height: 1; color: Theme.divider }
-        Entry { icon: "user-trash"; label: qsTr("Recycle Bin"); location: Places.trash }
     }
+    Rectangle { width: placesPane.rowWidth; height: 1; color: Theme.divider }
+    Entry {
+        icon.name: "computer"
+        text: placesPane.chooser ? qsTr("Local Disk") : qsTr("This PC")
+        location: placesPane.chooser ? "/" : "thispc:"
+    }
+    Repeater {
+        model: placesPane.chooser ? placesPane.places.drives.filter(d => d.path !== "/") : placesPane.places.drives
+        delegate: Entry {
+            required property var modelData
+            icon.name: modelData.icon
+            text: modelData.name
+            location: modelData.path
+            volume: modelData.volume || ""
+            device: modelData.mounted && modelData.removable ? modelData.device : ""
+            opacity: modelData.mounted ? 1 : 0.7
+            indent: 16
+        }
+    }
+    Entry { visible: !placesPane.chooser; icon.name: "user-home"; text: placesPane.places.userName; location: placesPane.places.home; indent: 16 }
+    Rectangle { visible: !placesPane.chooser; width: placesPane.rowWidth; height: 1; color: Theme.divider }
+    Entry { visible: !placesPane.chooser; icon.name: "user-trash"; text: qsTr("Recycle Bin"); location: placesPane.places.trash }
 }

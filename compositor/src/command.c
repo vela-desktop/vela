@@ -487,24 +487,28 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
 }
 
 // workspace switch|close <n>, workspace new [switch], workspace rename <n>
-// <name>, workspace move <from> <to>: from Task View.
+// <name>, workspace move <from> <to>. Task View uses @id and moves by direction.
 static void workspace(struct vela_server *server, const struct vela_workspace_args *args)
 {
     if (server->locked) {
         return;
     }
+    const int index = args->id ? vela_workspaces_index(server->workspaces, args->id) : args->a;
+    if (args->id && index < 0) {
+        return;
+    }
     switch (args->verb) {
-    case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, args->a, true); break;
+    case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, index, true); break;
     case VELA_WORKSPACE_NEW: {
-        int index = vela_workspaces_add(server);
+        int added = vela_workspaces_add(server);
         if (args->switch_to_new) {
-            vela_workspaces_switch(server, index, true);
+            vela_workspaces_switch(server, added, true);
         }
         break;
     }
-    case VELA_WORKSPACE_CLOSE: vela_workspaces_remove(server, args->a); break;
-    case VELA_WORKSPACE_RENAME: vela_workspaces_rename(server, args->a, args->name); break;
-    case VELA_WORKSPACE_MOVE: vela_workspaces_move(server, args->a, args->b); break;
+    case VELA_WORKSPACE_CLOSE: vela_workspaces_remove(server, index); break;
+    case VELA_WORKSPACE_RENAME: vela_workspaces_rename(server, index, args->name); break;
+    case VELA_WORKSPACE_MOVE: vela_workspaces_move(server, index, args->id ? index + args->b : args->b); break;
     case VELA_WORKSPACE_INVALID: break;
     }
 }

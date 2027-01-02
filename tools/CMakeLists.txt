@@ -73,7 +73,14 @@ add_executable(vela-bench-cpuload vela-bench-cpuload.c)
 target_compile_options(vela-bench-cpuload PRIVATE -Wall -Wextra)
 add_test(NAME benchmark-contention-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/contention_cli.py $<TARGET_FILE:vela-bench-cpuload>)
-set_tests_properties(benchmark-contention-cli PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77)
+add_executable(vela-bench-cpuload-fixture vela-bench-cpuload.c ../benchmarks/tests/contention_clock.c)
+target_compile_options(vela-bench-cpuload-fixture PRIVATE -Wall -Wextra)
+target_link_options(vela-bench-cpuload-fixture PRIVATE "LINKER:--wrap=clock_gettime")
+add_test(NAME benchmark-contention-coarse-clock COMMAND ${Python3_EXECUTABLE}
+    ${PROJECT_SOURCE_DIR}/benchmarks/tests/contention_cli.py $<TARGET_FILE:vela-bench-cpuload-fixture>)
+# Both tests pin their worker to the same first available CPU.
+set_tests_properties(benchmark-contention-cli benchmark-contention-coarse-clock
+    PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77 RESOURCE_LOCK benchmark-contention-cpu)
 pkg_check_modules(BENCH_EVDEV IMPORTED_TARGET libevdev)
 if(BENCH_EVDEV_FOUND)
     add_executable(vela-bench-input vela-bench-input.c)
@@ -216,6 +223,13 @@ endif()
 add_test(NAME benchmark-probe-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/probe_cli.py $<TARGET_FILE:vela-bench-probe>)
 set_tests_properties(benchmark-probe-cli PROPERTIES TIMEOUT 15)
+add_executable(vela-bench-flush-test ../benchmarks/tests/probe_flush.c)
+target_include_directories(vela-bench-flush-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(vela-bench-flush-test PRIVATE PkgConfig::TOOLS_WAYLAND_CLIENT)
+target_link_options(vela-bench-flush-test PRIVATE "LINKER:--wrap=poll" "LINKER:--wrap=clock_gettime")
+target_compile_options(vela-bench-flush-test PRIVATE -Wall -Wextra)
+add_test(NAME benchmark-probe-flush COMMAND vela-bench-flush-test)
+set_tests_properties(benchmark-probe-flush PROPERTIES TIMEOUT 5)
 vela_client_protocol(proto-viewporter ${TOOLS_WAYLAND_PROTOCOLS_DIR}/stable/viewporter/viewporter.xml)
 vela_client_protocol(proto-fractional-scale
     ${TOOLS_WAYLAND_PROTOCOLS_DIR}/staging/fractional-scale/fractional-scale-v1.xml)

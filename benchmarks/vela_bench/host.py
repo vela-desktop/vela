@@ -610,14 +610,18 @@ def _mount_targets(layout=Layout()):
     try:
         # Split strictly on b"\n" so Unicode line separators (e.g. U+2028) inside
         # a mount root cannot split a record and hide a bind mount target.
-        for raw_line in mountinfo.read_bytes().split(b"\n"):
+        contents = mountinfo.read_bytes()
+        if not contents.endswith(b"\n"):
+            return set()
+        for raw_line in contents.split(b"\n"):
             if not raw_line:
                 continue
             fields = raw_line.split(b" ")
-            if len(fields) >= 5:
-                unescaped = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4])
-                targets.add(Path(os.fsdecode(unescaped)))
-    except OSError:
+            if (len(fields) < 10 or b"-" not in fields[6:-3] or not fields[4].startswith(b"/")):
+                return set()  # A partial inventory cannot establish the profile boundary.
+            unescaped = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4])
+            targets.add(Path(os.fsdecode(unescaped)))
+    except (OSError, ValueError):
         return set()
     return targets
 
@@ -641,6 +645,8 @@ def reset_profile(host, record, layout=Layout()):
     if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
         raise BenchError("Cannot reset a live benchmark profile")
     mounts = _mount_targets(layout)
+    if Path("/") not in mounts:
+        raise BenchError("Cannot verify benchmark profile mounts; retaining disposable directories")
     for name in ("home", "tmp", "var-tmp"):
         path = layout.base / name
         if path.is_symlink() or (path.exists() and not path.is_dir()) or path.is_mount() or (path.exists() and _has_mount_at_or_below(path, mounts)):

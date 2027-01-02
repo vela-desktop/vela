@@ -6,7 +6,6 @@
 #include "appmodel.h"
 #include "appsearch.h"
 #include "calculator.h"
-#include "listdiff.h"
 #include "settingscatalog.h"
 
 #include <algorithm>
@@ -37,7 +36,7 @@ int bestTier(const QList<SearchResults::Row>& rows)
 } // namespace
 
 SearchResults::SearchResults(AppModel* apps, QObject* parent)
-    : QAbstractListModel(parent)
+    : ListDiff::Model(parent)
     , m_apps(apps)
 {
     // The catalogue changing (an app installed while Start is open) or the
@@ -386,30 +385,10 @@ void SearchResults::rebuild()
         m_keys = std::move(keys);
         endResetModel();
     } else {
-        for (const ListDiff::Step& step : std::as_const(steps)) {
-            switch (step.kind) {
-            case ListDiff::Step::Remove:
-                beginRemoveRows({}, step.first, step.last);
-                m_rows.remove(step.first, step.last - step.first + 1);
-                m_keys.remove(step.first, step.last - step.first + 1);
-                endRemoveRows();
-                break;
-            case ListDiff::Step::Insert:
-                beginInsertRows({}, step.first, step.last);
-                m_rows.insert(step.first, step.last - step.first + 1, Row {});
-                m_keys.insert(step.first, step.last - step.first + 1, 0);
-                std::copy(rows.cbegin() + step.first, rows.cbegin() + step.last + 1, m_rows.begin() + step.first);
-                std::copy(keys.cbegin() + step.first, keys.cbegin() + step.last + 1, m_keys.begin() + step.first);
-                endInsertRows();
-                break;
-            case ListDiff::Step::Move:
-                beginMoveRows({}, step.first, step.first, {}, step.last);
-                m_rows.move(step.first, step.last);
-                m_keys.move(step.first, step.last);
-                endMoveRows();
-                break;
-            }
-        }
+        applyChanges(steps, [&](const ListDiff::Step& step) {
+            ListDiff::applyStep(m_rows, step, rows);
+            ListDiff::applyStep(m_keys, step, keys);
+        });
         Q_ASSERT(m_keys == keys);
         // Rows that stayed may have changed (an app renamed): their data now.
         for (int r = 0; r < rows.size(); ++r) {

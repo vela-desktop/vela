@@ -389,17 +389,22 @@ private slots:
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
         QTRY_VERIFY(status.wifiEnabled());
+        QVERIFY(status.wifiRadioEnabled());
         status.setWifiEnabled(false);
         QVERIFY(!status.wifiEnabled());
+        QVERIFY(status.wifiRadioEnabled());
         for (int i = 0; i < 10; ++i) {
             QTest::qWait(50);
             QVERIFY2(!status.wifiEnabled(), "the switch went back while NetworkManager worked");
         }
         QTRY_VERIFY(!fake->wireless);
+        QTRY_VERIFY(!status.wifiRadioEnabled());
         fake->answer = Answer::Refuse;
         status.setWifiEnabled(true);
         QVERIFY(status.wifiEnabled());
+        QVERIFY(!status.wifiRadioEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(!status.wifiEnabled(), 1000);
+        QVERIFY(!status.wifiRadioEnabled());
     }
 
     // Slow D-Bus services must not block SystemStatus construction.

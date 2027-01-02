@@ -9,9 +9,8 @@ add_library(vela-bluetooth-client STATIC
     bluetooth.cpp
     bluetooth.h)
 set_target_properties(vela-bluetooth-client PROPERTIES AUTOMOC ON)
-# requested.h: the switch shown at once (shell/src).
 # Included as "bluetooth/bluetooth.h": the compositor has a bluetooth.h too.
-target_include_directories(vela-bluetooth-client PUBLIC ${PROJECT_SOURCE_DIR}/common ${PROJECT_SOURCE_DIR}/shell/src)
+target_include_directories(vela-bluetooth-client PUBLIC ${PROJECT_SOURCE_DIR}/common ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-bluetooth-client PRIVATE -Wall -Wextra)
 target_link_libraries(vela-bluetooth-client PUBLIC Qt6::Core Qt6::DBus)
 

@@ -65,6 +65,11 @@ jobs:
           # dbus-daemon is missing. Fail before the expensive GPU test run.
           /usr/bin/python3 -c 'import dbus' || { echo '::error::System Python D-Bus bindings missing; install python-dbus on the Intel runner'; exit 1; }
           command -v dbus-daemon >/dev/null || { echo '::error::D-Bus daemon missing on the Intel runner; install dbus'; exit 1; }
+          /usr/bin/python3 -c 'from gi.repository import Gio, GLib' || { echo '::error::Install python-gobject for portal tests'; exit 1; }
+          for helper in xdg-desktop-portal xdg-permission-store; do
+            test -x "/usr/lib/$helper" || test -x "/usr/libexec/$helper" || test -x "/usr/lib/xdg-desktop-portal/$helper" \
+              || { echo "::error::Install xdg-desktop-portal for $helper"; exit 1; }
+          done
           # Strict GPU CI rejects the X11 native-resolution tests if these are
           # missing (Arch: xorg-xwayland, xorg-xrandr, xorg-xrdb, xorg-xprop).
           for tool in Xwayland xrandr xrdb xprop; do

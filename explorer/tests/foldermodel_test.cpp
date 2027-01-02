@@ -110,6 +110,87 @@ private slots:
         QVERIFY(!QIcon::hasThemeIcon(QStringLiteral("text-plain")));
     }
 
+    void chooserDetectsPlainText()
+    {
+        QTemporaryDir root;
+        const auto text = root.filePath("notes");
+        writeFile(text, "This note has no extension.\n");
+        writeFile(root.filePath("blob"), QByteArray(64, '\0'));
+        FolderModel model(nullptr, FolderModel::Use::PickOne);
+        model.setFileFilter(false, {}, { "text/plain" });
+        model.setPath(root.path());
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), QStringList { QStringLiteral("notes") });
+    }
+
+    void fileChooserFilters()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        for (const auto* name : { "first.txt", "second.TXT", "third.png", "fourth.jpg", "sub/nested.txt",
+                 "sub/nested.pdf", ".hidden.txt" }) {
+            writeFile(directory.filePath(QString::fromLatin1(name)));
+        }
+        FolderModel model(nullptr, FolderModel::Use::PickMany);
+        model.setFileFilter(false, { "*.txt" }, { "image/png" });
+        model.setPath(directory.path());
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), (QStringList { "sub", "first.txt", "third.png" }));
+        model.select(1);
+        model.toggle(2);
+        QCOMPARE(model.selectionCount(), 2);
+
+        // A later filter must win, including while a previous job is in flight.
+        model.setFileFilter(true);
+        model.setFileFilter(false, {}, { "image/*" });
+        QCOMPARE(model.selectionCount(), 0);
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), (QStringList { "sub", "fourth.jpg", "third.png" }));
+        model.setFileFilter(false, { "*.[Tt][Xx][Tt]" });
+        model.setSearch("nested");
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), QStringList { "nested.txt" });
+        model.setSearch({});
+        model.setShowHidden(true);
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.count(), 4);
+        QVERIFY(model.indexOf(directory.filePath(".hidden.txt")) >= 0);
+        model.selectAll();
+        QCOMPARE(model.selectionCount(), 3); // The fourth entry is navigation only.
+        QVERIFY(!model.isSelected(model.indexOf(directory.filePath("sub"))));
+        model.setFileFilter(true);
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), QStringList { "sub" });
+        QCOMPARE(model.selectionCount(), 0);
+        model.selectAll();
+        QCOMPARE(model.selectionCount(), 1);
+        QVERIFY(model.isSelected(0));
+    }
+
+    void singleSelection()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        for (int i = 0; i < 4; ++i) {
+            writeFile(directory.filePath(QString::number(i)));
+        }
+        FolderModel model(nullptr, FolderModel::Use::PickOne);
+        model.setPath(directory.path());
+        QTRY_VERIFY(!model.loading());
+        model.select(0);
+        model.toggle(2);
+        QCOMPARE(model.selectedRows(), QList<int> { 2 });
+        model.selectRange(0, 3, true);
+        QCOMPARE(model.selectedRows(), QList<int> { 3 });
+        model.selectRows({ 1, 2 }, true);
+        QCOMPARE(model.selectedRows(), QList<int> { 2 });
+        model.selectAll();
+        model.invertSelection();
+        QCOMPARE(model.selectedRows(), QList<int> { 2 });
+        model.toggle(2);
+        QCOMPARE(model.selectionCount(), 0);
+    }
+
     void identityUpdateUnderSort_data()
     {
         QTest::addColumn<int>("column");
@@ -370,6 +451,32 @@ private slots:
         model.setSearch(QStringLiteral("report*"));
         QTRY_VERIFY(!model.loading());
         QCOMPARE(model.count(), 3);
+    }
+
+    void splitPathsUsesCurrentEntriesInRequestOrder()
+    {
+        QTemporaryDir folder;
+        const auto first = folder.filePath(QStringLiteral("a"));
+        const auto second = folder.filePath(QStringLiteral("b"));
+        const auto dir = folder.filePath(QStringLiteral("dir"));
+        writeFile(first);
+        writeFile(second);
+        QVERIFY(QDir().mkdir(dir));
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 3);
+        const QStringList paths { second, dir, first };
+        const auto grouped = model.splitPaths(paths);
+        QCOMPARE(grouped.value("files").toStringList(), (QStringList { second, first }));
+        QCOMPARE(grouped.value("directories").toStringList(), QStringList { dir });
+
+        QVERIFY(QFile::remove(first));
+        QVERIFY(QDir().rmdir(dir));
+        writeFile(dir);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(model.splitPaths(paths).value("files").toStringList(), (QStringList { second, dir }));
+        QVERIFY(model.splitPaths({ first }).value("files").toStringList().isEmpty());
     }
 
     void selectionOperationsAndTypeAhead()

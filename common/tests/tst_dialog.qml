@@ -17,8 +17,12 @@ Item {
 
     property bool valid: false
 
+    Button { id: opener; text: "Open" }
+    Button { id: fallback; text: "Fallback"; y: 80 }
+
     Dialog {
         id: dialog
+        fallbackFocus: fallback
         title: "Title"
         text: "Text"
         buttons: [
@@ -33,6 +37,33 @@ Item {
         id: tall
         title: "Tall"
         Rectangle { id: tallContent; width: parent.width; height: 1000 }
+    }
+
+    Dialog {
+        id: scrollDialog
+        Column {
+            width: parent.width
+            Button { id: first; text: "First" }
+            Item { height: 900; width: 1 }
+            Button { id: last; text: "Last" }
+        }
+        buttons: [{ text: "OK", value: "ok", accent: true }]
+    }
+
+    Item {
+        width: 364
+        height: 384
+        Dialog {
+            id: narrow
+            title: "Long actions"
+            property bool italian: false
+            buttons: [
+                { text: italian ? "Sostituisci tutto" : "Replace every file", value: "all" },
+                { text: italian ? "Conserva entrambi" : "Keep both copies", value: "both" },
+                { text: italian ? "Ignora questo elemento" : "Skip this item", value: "skip" },
+                { text: italian ? "Annulla" : "Cancel", value: "cancel", accent: true }
+            ]
+        }
     }
 
     TestCase {
@@ -50,6 +81,96 @@ Item {
             return findChild(dialog, "button:" + value)
         }
 
+        function test_narrow_labels_data() {
+            return [{tag: "default", style: "default"}, {tag: "expressive", style: "expressive"}]
+        }
+        function test_narrow_labels(row) {
+            narrow.styleVariant = row.style
+            narrow.italian = false
+            narrow.open()
+            waitForEntrance(narrow)
+            tryVerify(() => !findChild(narrow, "dialogBody").moving)
+            const second = findChild(narrow, "button:both")
+            second.forceActiveFocus(Qt.TabFocusReason)
+            narrow.italian = true
+            waitForRendering(narrow)
+            tryVerify(() => findChild(narrow, "button:both").activeFocus)
+            const footer = findChild(narrow, "footer")
+            for (const id of ["all", "both", "skip", "cancel"]) {
+                const action = findChild(narrow, "button:" + id)
+                const label = findChild(action, "label")
+                const corner = label.mapToItem(action, 0, 0)
+                verify(corner.x >= 0 && corner.x + label.width <= action.width, action.text)
+                const offset = action.mapToItem(footer, 0, 0)
+                verify(offset.x >= 0 && offset.x + action.width <= footer.width, action.text)
+                verify(offset.y >= 0 && offset.y + action.height <= footer.height, action.text)
+            }
+            keyClick(Qt.Key_Escape)
+            tryCompare(narrow, "visible", false, 3000)
+        }
+
+        function test_modal_focus_and_reversal() {
+            opener.forceActiveFocus()
+            dialog.open()
+            verify(dialog.current)
+            keyClick(Qt.Key_Tab)
+            verify(button("cancel").activeFocus)
+            keyClick(Qt.Key_Tab)
+            verify(button("cancel").activeFocus)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            verify(button("cancel").activeFocus)
+            dialog.close()
+            verify(dialog.current)
+            dialog.open()
+            verify(dialog.current)
+            dialog.close()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(opener.activeFocus)
+            dialog.open()
+            opener.enabled = false
+            dialog.close()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(fallback.activeFocus)
+            opener.enabled = true
+        }
+
+        function test_overlay_stack_does_not_restore_over_a_new_dialog() {
+            opener.forceActiveFocus()
+            dialog.open()
+            dialog.close()
+            scrollDialog.open()
+            first.forceActiveFocus()
+            tryCompare(dialog, "visible", false, 3000)
+            verify(first.activeFocus)
+            verify(scrollDialog.current)
+            keyClick(Qt.Key_Tab)
+            verify(last.activeFocus)
+            const view = findChild(scrollDialog, "dialogBody")
+            verify(view.contentY > 0)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+            verify(first.activeFocus)
+            verify(view.contentY <= 24)
+            scrollDialog.close()
+            tryCompare(scrollDialog, "visible", false, 3000)
+            verify(opener.activeFocus)
+        }
+
+        function test_order_matches_focus() {
+            opener.forceActiveFocus()
+            scrollDialog.open()
+            first.forceActiveFocus()
+            dialog.open()
+            verify(dialog.current)
+            verify(!scrollDialog.current)
+            waitForEntrance(dialog)
+            mouseClick(button("cancel"))
+            tryCompare(dialog, "visible", false, 3000)
+            verify(first.activeFocus)
+            keyClick(Qt.Key_Escape)
+            tryCompare(scrollDialog, "visible", false, 3000)
+            verify(opener.activeFocus)
+}
+
         // The panel grows in from 1.05. Wait for its final geometry before
         // clicking or measuring, even when only the opacity animates.
         function waitForEntrance(item) {
@@ -64,10 +185,16 @@ Item {
             verify(extra.visible)
             compare(extra.width, 460 - 48)
             compare(button("save").text, "Save")
-            verify(button("save").accent)
+            compare(button("save").accent, !dialog.expressive)
+            compare(button("cancel").subtle, dialog.expressive)
             verify(!button("save").enabled)
             verify(!button("cancel").accent)
-            compare(button("save").width, button("cancel").width)
+            if (dialog.expressive) {
+                compare(button("save").width, button("save").implicitWidth)
+                compare(button("cancel").width, button("cancel").implicitWidth)
+            } else {
+                compare(button("save").width, button("cancel").width)
+            }
             root.valid = true
             verify(button("save").enabled)
         }
