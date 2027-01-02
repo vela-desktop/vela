@@ -292,7 +292,7 @@ class P2CampaignBinding(unittest.TestCase):
         from types import SimpleNamespace
         from vela_bench.campaign import execute
         with contextlib.redirect_stdout(io.StringIO()):
-            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1 pending-after-client-flush-v1 cpu-clock-bracket-v1')),
+            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1 pending-after-client-flush-v1 cpu-clock-bracket-v2')),
                 assume_yes=True,layout=self.layout,phases=['slow-apps'],fast=True,**options)
 
     def test_slow_apps_require_bracketed_cpu_clock_before_any_takeover(self):
@@ -308,7 +308,10 @@ class P2CampaignBinding(unittest.TestCase):
                     stdout=gpu if args[0].endswith('vela-slowgpu') else cpu))
                 with self.assertRaisesRegex(BenchError, 'CPU clock'):
                     require_load_instruments(host, self.layout, self.setup, case)
-                cpu += ' cpu-clock-bracket-v1'
+                cpu = '--timeout 1..240 cpu-clock-bracket-v1'
+                with self.assertRaisesRegex(BenchError, 'CPU clock'):
+                    require_load_instruments(host, self.layout, self.setup, case)
+                cpu = '--timeout 1..240 cpu-clock-bracket-v2'
                 require_load_instruments(host, self.layout, self.setup, case)
 
     def test_reserved_uid_and_method_binding_survive_export(self):

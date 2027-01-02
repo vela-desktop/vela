@@ -571,8 +571,11 @@ The versioned `p2-neutral-client-v5` workload fixes these samples for both modes
 - **CPU contention:** a fresh input/animation control, then the same tests while
   one integer worker runs on each allowed CPU, capped at 32 workers. Each worker
   records its pinned CPU, PID, work counters and kernel CPU time every 500 ms.
-  P2 v5 and P3 v9 require `cpu-clock-bracket-v1` before takeover. The helper
-  records `monotonic_ns` before the CPU clock read and `observed_monotonic_ns`
+  P2 v5 and P3 v9 require `cpu-clock-bracket-v2` before takeover. Each
+  single-threaded worker reads `CLOCK_THREAD_CPUTIME_ID`. With a finite CPU
+  time limit the process clock can advance in scheduler ticks, making a
+  short final interval look idle or overloaded. The helper records
+  `monotonic_ns` before the thread clock read and `observed_monotonic_ns`
   after it. Both timestamps must fit inside the stimulus for a sample to
   count toward its load. The elapsed time runs from the first sample's
   earliest timestamp to the last sample's latest timestamp. Rebuild

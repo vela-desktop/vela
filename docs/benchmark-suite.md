@@ -1358,7 +1358,10 @@ whole B1/B2/B3 families or the suite complete.
 
 The fixed CPU helper starts one pinned integer worker for every allowed CPU,
 capped at 32. Reports retain allowed CPU count, selected CPUs, worker PIDs,
-work chunks/checksums and CLOCK_PROCESS_CPUTIME_ID counters. All workers must
+work chunks/checksums and CPU time per worker. The original v2 helper read
+`CLOCK_PROCESS_CPUTIME_ID`. The current helper uses
+[`CLOCK_THREAD_CPUTIME_ID`](../benchmarks/README.md#p2-neutral-client-measurements)
+for each single-threaded worker, including under a CPU time limit. All workers must
 make progress across the measured interval and achieve at least 0.25 CPU
 seconds per sampled wall second. Their 500 ms samples expose a maximum 2 s
 gap tolerance and the enclosing interval's uncertainty. EOF stops and reaps

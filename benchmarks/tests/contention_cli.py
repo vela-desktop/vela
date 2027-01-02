@@ -12,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from vela_bench import contention
 from vela_bench.calibration import Lines,stop_process
 binary=str(Path(sys.argv[1]).resolve())
-assert b'cpu-clock-bracket-v1' in subprocess.check_output([binary,'--help'],timeout=3).split()
+assert b'cpu-clock-bracket-v2' in subprocess.check_output([binary,'--help'],timeout=3).split()
 for args in ([],['--workers','1'],['--json'],['--until-stdin-eof']):
  assert subprocess.run([binary,*args],capture_output=True,timeout=3).returncode==2
 if os.getuid()==0:

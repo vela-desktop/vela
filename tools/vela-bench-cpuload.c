@@ -57,8 +57,9 @@ static void worker(int index, int cpu, int gate, pid_t parent, size_t size)
         const int observedStop = stopping;
         uint64_t now = stamp(CLOCK_MONOTONIC);
         if (now - last >= 500000000ull || observedStop) {
-            // Bound the CPU clock read even if the worker is preempted here.
-            const uint64_t cpuTime = stamp(CLOCK_PROCESS_CPUTIME_ID);
+            // Each worker is single-threaded. With RLIMIT_CPU the process
+            // clock can advance in ticks across the short final interval.
+            const uint64_t cpuTime = stamp(CLOCK_THREAD_CPUTIME_ID);
             const uint64_t observed = stamp(CLOCK_MONOTONIC);
             if (sched_getcpu() != cpu) _exit(1);
             char record[512];
@@ -80,7 +81,7 @@ int main(int argc, char **argv)
         puts("Usage: vela-bench-cpuload --json --until-stdin-eof [--timeout 1..240]\n"
              "Fixed CPU contention: one pinned integer worker per allowed CPU, capped at 32; "
              "110 s default deadline; EOF stops all owned workers.\n"
-             "CPU sampling method: cpu-clock-bracket-v1 (monotonic timestamps around each CPU clock read).");
+             "CPU sampling method: cpu-clock-bracket-v2 (monotonic timestamps around each thread CPU clock read).");
         return 0;
     }
     if ((argc != 3 && argc != 5) || strcmp(argv[1], "--json") || strcmp(argv[2], "--until-stdin-eof") || !getuid()
