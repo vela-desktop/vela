@@ -59,6 +59,11 @@ void Network::refresh()
     }
     m_detailsRequested = true;
     refreshWifi();
+    refreshDevices();
+}
+
+void Network::refreshDevices()
+{
     if (m_loadingDevices) {
         m_devicesPending = true;
         return;
@@ -137,7 +142,8 @@ void Network::finishDevices(quint64 revision)
 {
     m_loadingDevices = false;
     if (std::exchange(m_devicesPending, false) || revision != m_revision) {
-        refresh();
+        // Wi-Fi runs independently and already handles its own pending reads.
+        refreshDevices();
     }
 }
 

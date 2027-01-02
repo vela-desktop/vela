@@ -260,6 +260,29 @@ private slots:
         QVERIFY(m_model->wifiNetworks().first().toMap().value("known").toBool());
     }
 
+    void pendingDeviceRefreshDoesNotRepeatWifi()
+    {
+        makeModel();
+        option("devices", "gate", "release-devices");
+        refresh();
+        QTRY_COMPARE(count("devices"), 1);
+        QTRY_VERIFY(!m_model->wifiNetworks().isEmpty());
+
+        // Both Wi-Fi reads finish before the first device query returns.
+        response("wifi", "");
+        refresh();
+        QTRY_VERIFY(m_model->wifiNetworks().isEmpty());
+        QCOMPARE(count("devices"), 1);
+        QCOMPARE(count("wifi"), 2);
+
+        saveFile(m_dir->filePath("release-devices"), {});
+        QTRY_COMPARE(count("devices"), 2);
+        QTRY_COMPARE(count("details"), 4);
+        QTRY_VERIFY(clientsStopped());
+        QCOMPARE(count("wifi"), 2);
+        QCOMPARE(count("known"), 2);
+    }
+
     void failedRefreshKeepsCache_data()
     {
         QTest::addColumn<QString>("failure");

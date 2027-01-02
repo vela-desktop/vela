@@ -57,6 +57,7 @@ signals:
     void connectResultChanged();
 
 private:
+    void refreshDevices();
     void readDevices(const QByteArray& output, quint64 revision);
     void finishDevices(quint64 revision);
     static QVariantList readWifi(const QByteArray& output);
