@@ -18,6 +18,14 @@ Window {
 
     readonly property var info: Menus.trayOverflow
     readonly property var entries: info && info.bar ? info.bar.hiddenTrayIcons : []
+    readonly property var drawerModel: Tray.createProjection(root)
+    // Closing the drawer can remove the grabbed delegate before it reports
+    // cancellation. Keep its original bar until the drag ends.
+    property var dragOwner: null
+    function cancelDrag() {
+        if (dragOwner) dragOwner.trayDragCanceled()
+        dragOwner = null
+    }
     // A row can move when another item goes away or asks for attention.
     // The tray assigns a unique item number for the life of each icon.
     property int selectedItem: -1
@@ -36,8 +44,13 @@ Window {
     function closeEmpty() {
         if (info && entries.length === 0) Menus.trayOverflow = null
     }
-    onEntriesChanged: if (entries.length === 0 && info) Qt.callLater(root.closeEmpty)
+    onEntriesChanged: {
+        if (drawerModel) drawerModel.setEntries(entries.map(item => Tray.entryAt(item.row)))
+        // Empty, it closes: later, not while `entries` itself is changing.
+        if (entries.length === 0 && info) Qt.callLater(root.closeEmpty)
+    }
     onInfoChanged: {
+        if (dragOwner && dragOwner !== info?.bar) cancelDrag()
         if (!info) {
             motion.close()
             return
@@ -148,14 +161,12 @@ Window {
                     columns: 4
                     Repeater {
                         id: icons
-                        model: root.entries
+                        model: root.drawerModel
                         delegate: TrayIcon {
                             id: icon
                             inFlickable: viewport.interactive
                             required property int index
-                            required property var modelData
                             objectName: "trayOverflowIcon-" + index
-                            entry: modelData
                             centerOnScreen: () => root.centerOnScreen(icon)
                             // Past the drawer: at the bar it would cover the
                             // icons nearest to it.
@@ -168,14 +179,16 @@ Window {
                             onDragMoved: p => {
                                 if (!root.info?.bar) return
                                 const q = root.toBar(p)
-                                root.info.bar.trayDragMoved(entry.key, q.x, q.y, true)
+                                root.dragOwner = root.info.bar
+                                root.dragOwner.trayDragMoved(entry.key, q.x, q.y, true)
                             }
                             onDropped: p => {
-                                if (!root.info?.bar) return
+                                if (!root.dragOwner || root.dragOwner !== root.info?.bar) return
                                 const q = root.toBar(p)
+                                root.dragOwner = null
                                 root.info.bar.trayDropped(entry.key, q.x, q.y, true)
                             }
-                            onDragCanceled: root.info?.bar?.trayDragCanceled()
+                            onDragCanceled: root.cancelDrag()
                             onInvoked: button => {
                                 if (!root.info?.bar || root.entries[index]?.item !== entry.item) return
                                 root.selectedItem = entry.item

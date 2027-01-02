@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include "asyncprocess.h"
 #include "processlaunch.h"
 #include "fileactions.h"
 #include "mimeapps.h"
@@ -13,7 +14,6 @@
 #include <QGuiApplication>
 #include <QMimeData>
 #include <QMimeDatabase>
-#include <QProcess>
 #include <QStandardPaths>
 #include <QVariantMap>
 
@@ -44,28 +44,35 @@ bool FileActions::canEmail() const
 /** Discover available KDE Connect recipients asynchronously and publish their names. */
 void FileActions::findDevices()
 {
-    if (!canKdeConnect() || m_searching) {
+    if (m_searching) {
         return;
     }
-    m_searching = true;
+    m_searching = canKdeConnect();
+    if (!m_searching && m_devices.isEmpty()) {
+        return;
+    }
+    // A previous recipient may no longer be reachable.
+    m_devices.clear();
     emit devicesChanged();
+    if (!m_searching) {
+        return;
+    }
     // kdeconnect-cli -a --id-name-only: "<id> <name>", one per line.
-    auto* process = new vela::process::ExternalProcess(this);
-    connect(process, &QProcess::finished, this, [this, process] {
-        QVariantList devices;
-        for (const QString& line : QString::fromUtf8(process->readAllStandardOutput()).split(u'\n', Qt::SkipEmptyParts)) {
-            const qsizetype space = line.indexOf(u' ');
-            if (space > 0) {
-                devices.append(QVariantMap { { QStringLiteral("id"), line.left(space) },
-                    { QStringLiteral("name"), line.mid(space + 1).trimmed() } });
+    vela::runProcess(this, QStringLiteral("kdeconnect-cli"), { QStringLiteral("-a"), QStringLiteral("--id-name-only") },
+        5000, [this](vela::ProcessResult result) {
+            if (result.ok) {
+                const auto lines = QString::fromUtf8(result.output).split(u'\n', Qt::SkipEmptyParts);
+                for (const QString& line : lines) {
+                    const qsizetype space = line.indexOf(u' ');
+                    if (space > 0) {
+                        m_devices.append(QVariantMap { { QStringLiteral("id"), line.left(space) },
+                            { QStringLiteral("name"), line.mid(space + 1).trimmed() } });
+                    }
+                }
             }
-        }
-        m_devices = devices;
-        m_searching = false;
-        emit devicesChanged();
-        process->deleteLater();
-    });
-    process->start(QStringLiteral("kdeconnect-cli"), { QStringLiteral("-a"), QStringLiteral("--id-name-only") });
+            m_searching = false;
+            emit devicesChanged();
+        });
 }
 
 /** Share each selected path with the requested KDE Connect device. */
@@ -176,12 +183,12 @@ bool FileActions::pasteLinks(const QString& directory, const QString& directoryI
     return any;
 }
 
-bool FileActions::isFavorite(const QString& path) const
+bool FileActions::allFavorites(const QStringList& paths) const
 {
-    return ::isFavorite(path);
+    return ::allFavorites(paths);
 }
 
-void FileActions::setFavorite(const QString& path, bool on) const
+void FileActions::setFavorites(const QStringList& paths, bool on) const
 {
-    ::setFavorite(path, on);
+    ::setFavorites(paths, on);
 }

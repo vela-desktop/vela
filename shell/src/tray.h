@@ -12,7 +12,8 @@
 //   does.
 // - The "host" is whoever shows the icons: this model, for QML.
 
-#include <QAbstractListModel>
+#include "listdiff.h"
+
 #include <QDBusContext>
 #include <QDBusObjectPath>
 #include <QHash>
@@ -56,9 +57,27 @@ private:
     QDBusServiceWatcher* m_owners;
 };
 
+// One view of the tray (the bar or the open drawer). Registration ids
+// survive row changes and distinguish apps with the same preference key.
+class TrayProjection : public ListDiff::Model {
+    Q_OBJECT
+
+public:
+    explicit TrayProjection(QObject* parent);
+    int rowCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+    Q_INVOKABLE void setEntries(const QVariantList& entries);
+    void updateEntry(const QVariantMap& entry);
+
+private:
+    QList<QVariantMap> m_entries;
+    QHash<int, int> m_rows;
+};
+
 class TrayModel : public QAbstractListModel {
     Q_OBJECT
-    Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged)
+    Q_PROPERTY(QVariantList placements READ placements NOTIFY placementsChanged)
 
 public:
     enum Role {
@@ -78,6 +97,9 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     QVariantList entries() const;
+    QVariantList placements() const;
+    Q_INVOKABLE QVariantMap entryAt(int row) const;
+    Q_INVOKABLE QObject* createProjection(QObject* owner);
 
     // From QML. anchorX: the icon's center on screen, where to open the menu.
     Q_INVOKABLE void activate(int row, int anchorX); // left click (or menu, if the icon is only a menu)
@@ -95,6 +117,8 @@ public:
 
 Q_SIGNALS:
     void entriesChanged();
+    void placementsChanged();
+    void presentationChanged(const QVariantMap& entry);
     // entries: [{ id, label, enabled, separator, checkable, checked, radio,
     // icon, children }]
     // item: the icon's `item` in entries(). Rows move while a menu loads or is

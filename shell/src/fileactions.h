@@ -50,8 +50,8 @@ public:
     Q_INVOKABLE bool pasteLinks(const QString& directory, const QString& directoryId) const;
 
     // Favorites (the section of Explorer's Home).
-    Q_INVOKABLE bool isFavorite(const QString& path) const;
-    Q_INVOKABLE void setFavorite(const QString& path, bool on) const;
+    Q_INVOKABLE bool allFavorites(const QStringList& paths) const;
+    Q_INVOKABLE void setFavorites(const QStringList& paths, bool on) const;
 
 signals:
     void devicesChanged();

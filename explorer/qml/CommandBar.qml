@@ -167,8 +167,7 @@ Item {
             tooltip: qsTr("Share")
             usable: bar.hasSelection
             capture: paths => {
-                const m = bar.tab.model
-                const files = paths.filter(p => !m.isDirAt(m.indexOf(p)))
+                const files = bar.tab.model.splitPaths(paths).files
                 return () => { if (files.length) Ops.share(files) }
             }
         }

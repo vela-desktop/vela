@@ -15,7 +15,8 @@ FullPanel {
     property var zones: [] // the spaces to fill, in order
     property int current: 0 // the one whose windows are being chosen
     property var candidates: [] // [{id, title}]
-    property int revision: 0
+    WindowPreviews { id: photos }
+    onVisibleChanged: if (!visible) photos.close()
     property string origin: "" // the snapped window it started from
 
     function overlaps(a, b) {
@@ -49,14 +50,16 @@ FullPanel {
                 return
             }
             const screen = Qt.application.screens.find(s => s.name === state.output)
+            photos.close()
             root.zones = zones
             root.origin = state.window
             root.current = 0
             root.candidates = state.candidates.map(id => ({
                 id: id, title: Capture.title(id)
             }))
-            Capture.capture(state.candidates)
             root.showOn(screen)
+            if (!root.visible) return
+            photos.start(state.candidates)
             content.opacity = 0
             appear.restart()
             content.forceActiveFocus()
@@ -65,7 +68,6 @@ FullPanel {
     }
     Connections {
         target: Capture
-        function onThumbnailReady(identifier) { if (root.visible) root.revision++ }
         function onWindowClosed(identifier) {
             if (!root.visible) return
             if (identifier === root.origin) {
@@ -197,14 +199,13 @@ FullPanel {
                                     elide: Text.ElideRight
                                 }
                             }
-                            Image {
+                            WindowThumbnail {
                                 x: 8
                                 y: 32
                                 width: parent.width - 16
                                 height: parent.height - 40
-                                source: root.revision > 0 ? "image://thumbnail/" + card.modelData.id + "/" + root.revision : ""
-                                fillMode: Image.PreserveAspectFit
-                                cache: false
+                                previews: photos
+                                identifier: card.modelData.id
                             }
                             MouseArea {
                                 id: cardMouse

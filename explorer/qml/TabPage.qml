@@ -161,15 +161,12 @@ PageLayout {
     // is gone in the meantime is left out.
     function openSelection() { openItems(folder.selectedPaths()) }
     function openItems(items) {
-        const paths = items.filter(p => folder.indexOf(p) >= 0)
-        if (paths.length === 0) return
-        const first = folder.indexOf(paths[0])
-        if (paths.length === 1 && folder.isDirAt(first)) {
-            navigate(paths[0])
+        const { files, directories } = folder.splitPaths(items)
+        if (directories.length === 1 && files.length === 0) {
+            navigate(directories[0])
             return
         }
-        const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
-        paths.filter(p => folder.isDirAt(folder.indexOf(p))).forEach(p => openInNewTab(p))
+        directories.forEach(p => openInNewTab(p))
         if (files.length > 0 && !isTrash) Ops.open(files)
     }
 
@@ -415,8 +412,8 @@ PageLayout {
         }
         const single = paths.length === 1 ? paths[0] : ""
         const listed = single ? folder.listedKey(single) : ""
-        const singleDir = single !== "" && folder.isDirAt(folder.indexOf(single))
-        const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
+        const { files, directories } = folder.splitPaths(paths)
+        const singleDir = single !== "" && directories.length === 1
         const entries = [{ iconRow: [
             { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Ops.cut(paths) },
             Object.assign(copyEntry(paths), { key: "file.copy" }),
@@ -445,8 +442,8 @@ PageLayout {
         if (files.length > 0 && files.length === paths.length) {
             const favorite = Places.allFavorites(files)
             entries.push(favorite
-                ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
-                : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
+                ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites(files, false) }
+                : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => Places.setFavorites(files, true) })
         }
         if (singleDir) {
             entries.push(Places.isPinned(single)

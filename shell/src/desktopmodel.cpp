@@ -191,7 +191,7 @@ void DesktopModel::acknowledgeTransferStart(qint64 pid)
 }
 
 DesktopModel::DesktopModel(AppModel* apps, QObject* parent)
-    : QAbstractListModel(parent)
+    : ListDiff::Model(parent)
     , m_apps(apps)
     , m_trashSelection(new vela::files::removal::TrashSelection(this))
 {
@@ -244,8 +244,8 @@ QVariant DesktopModel::data(const QModelIndex& index, int role) const
     case TypeRole: return item.type;
     case ThumbnailRole: return item.hasThumbnail;
     case ModifiedRole: return double(item.modified.isValid() ? item.modified.toSecsSinceEpoch() : 0);
-    case XRole: return index.row() < m_layout.size() ? m_layout.at(index.row()).x() : 0.0;
-    case YRole: return index.row() < m_layout.size() ? m_layout.at(index.row()).y() : 0.0;
+    case XRole: return item.cell.x();
+    case YRole: return item.cell.y();
     default: return {};
     }
 }
@@ -460,42 +460,7 @@ void DesktopModel::reload()
         item.position = saved.isValid() && !m_autoArrange ? saved.toPointF() : QPointF(-1, -1);
     }
 
-    // A replacement may have the same path and visible metadata.
-    // Retire selection and any editor before the new row can take input.
-    if (!m_items.isEmpty()) {
-        QHash<QString, vela::files::removal::Identity> next;
-        next.reserve(items.size());
-        for (const auto& item : std::as_const(items)) {
-            next.insert(item.path, item.identity);
-        }
-        QStringList changed;
-        for (const auto& item : std::as_const(m_items)) {
-            if (!item.isTrash && (!next.contains(item.path) || !item.identity.sameEntry(next.value(item.path)))) {
-                changed.append(item.path);
-            }
-        }
-        if (!changed.isEmpty()) {
-            emit retired(changed);
-        }
-    }
-
-    // Same files as before: data is updated without redoing the icons (a
-    // rename in progress isn't lost).
-    const bool sameFiles = items.size() == m_items.size()
-        && std::equal(items.cbegin(), items.cend(), m_items.cbegin(),
-            [](const Item& a, const Item& b) { return a.path == b.path; });
-    if (sameFiles) {
-        m_items = items;
-        layout();
-        if (!m_items.isEmpty() && m_showIcons) {
-            emit dataChanged(index(0), index(int(m_items.size()) - 1));
-        }
-    } else {
-        beginResetModel();
-        m_items = items;
-        layout(false);
-        endResetModel();
-    }
+    updateItems(std::move(items));
 
     if (!m_pendingSelect.isEmpty() && (m_pendingRename || QFileInfo::exists(m_pendingSelect))) {
         const QString path = std::exchange(m_pendingSelect, QString());
@@ -506,9 +471,64 @@ void DesktopModel::reload()
     }
 }
 
-void DesktopModel::layout(bool notify)
+void DesktopModel::updateItems(QList<Item> items)
 {
-    if (m_items.isEmpty() || m_areaHeight <= 0) {
+    arrange(items);
+    // A replacement can have the same path and visible metadata. Retire
+    // selection and any editor before publishing structural or role changes.
+    QHash<QString, vela::files::removal::Identity> next;
+    next.reserve(items.size());
+    QStringList before;
+    QStringList after;
+    for (const auto& item : std::as_const(items)) {
+        next.insert(item.path, item.identity);
+        after.append(item.path);
+    }
+    QStringList changed;
+    for (const auto& item : std::as_const(m_items)) {
+        before.append(item.path);
+        const auto it = next.constFind(item.path);
+        if (!item.isTrash && (it == next.cend() || !item.identity.sameEntry(it.value()))) {
+            changed.append(item.path);
+        }
+    }
+    if (!changed.isEmpty()) {
+        emit retired(changed);
+    }
+    if (!m_showIcons) {
+        m_items = std::move(items);
+        return;
+    }
+
+    constexpr int maxSteps = 32;
+    QList<ListDiff::Step> steps;
+    if (before != after && !ListDiff::plan(before, after, steps, maxSteps)) {
+        beginResetModel();
+        m_items = std::move(items);
+        endResetModel();
+        return;
+    }
+    applySteps(m_items, steps, items);
+
+    // Keep delegates for surviving paths. Publish each changed range once,
+    // including the new identity even if the visible fields stayed the same.
+    for (int row = 0; row < items.size();) {
+        if (m_items.at(row) == items.at(row)) {
+            ++row;
+            continue;
+        }
+        const int first = row;
+        do {
+            m_items[row] = std::move(items[row]);
+            ++row;
+        } while (row < items.size() && m_items.at(row) != items.at(row));
+        emit dataChanged(index(first), index(row - 1));
+    }
+}
+
+void DesktopModel::arrange(QList<Item>& items) const
+{
+    if (items.isEmpty() || m_areaHeight <= 0) {
         return;
     }
     const int rowCount = rows();
@@ -538,10 +558,9 @@ void DesktopModel::layout(bool notify)
         return std::pair(column, row);
     };
 
-    QList<QPointF> positions(m_items.size(), QPointF(-1, -1));
     // Those placed by hand first, then the others in a row by columns.
-    for (qsizetype i = 0; i < m_items.size(); ++i) {
-        const QPointF saved = m_items.at(i).position;
+    for (Item& item : items) {
+        const QPointF saved = item.position;
         if (saved.x() < 0) {
             continue;
         }
@@ -549,18 +568,18 @@ void DesktopModel::layout(bool notify)
             const auto [c, r] = cellOf(saved);
             const auto [fc, fr] = nearestFree(c, r);
             used.insert(qint64(fc) * 1000 + fr);
-            positions[i] = cellPosition(fc, fr);
+            item.cell = cellPosition(fc, fr);
         } else {
             const auto [c, r] = cellOf(saved);
             used.insert(qint64(c) * 1000 + r);
-            positions[i] = QPointF(std::clamp(saved.x(), 0.0, std::max(0.0, m_areaWidth - cw)),
+            item.cell = QPointF(std::clamp(saved.x(), 0.0, std::max(0.0, m_areaWidth - cw)),
                 std::clamp(saved.y(), 0.0, std::max(0.0, m_areaHeight - ch)));
         }
     }
     int column = 0;
     int row = 0;
-    for (qsizetype i = 0; i < m_items.size(); ++i) {
-        if (positions[i].x() >= 0) {
+    for (Item& item : items) {
+        if (item.position.x() >= 0) {
             continue;
         }
         while (used.contains(qint64(column) * 1000 + row)) {
@@ -570,41 +589,50 @@ void DesktopModel::layout(bool notify)
             }
         }
         used.insert(qint64(column) * 1000 + row);
-        positions[i] = cellPosition(column, row);
+        item.cell = cellPosition(column, row);
     }
+}
 
-    // The positions to show; the saved ones stay in m_items as a request.
-    m_layout = positions;
-    if (notify && m_showIcons) {
+void DesktopModel::layout(const QSet<QString>& moved)
+{
+    if (m_items.isEmpty() || m_areaHeight <= 0) {
+        return;
+    }
+    arrange(m_items);
+    if (!moved.isEmpty()) {
+        QSettings settings;
+        for (auto& item : m_items) {
+            if (moved.contains(item.path)) {
+                if (m_alignToGrid) {
+                    item.position = item.cell;
+                }
+                const auto name = item.isTrash ? item.path : QFileInfo(item.path).fileName();
+                settings.setValue(positionKey(name), item.position);
+            }
+        }
+    }
+    if (m_showIcons) {
         emit dataChanged(index(0), index(int(m_items.size()) - 1), { XRole, YRole });
     }
 }
 
-void DesktopModel::savePosition(const QString& name, const QPointF& position)
+void DesktopModel::moveIcons(const QStringList& paths, qreal dx, qreal dy)
 {
-    QSettings().setValue(positionKey(name), position);
-}
-
-void DesktopModel::moveTo(const QString& path, qreal x, qreal y)
-{
-    if (m_autoArrange) {
-        layout(); // back in a row
+    if (m_autoArrange || !m_showIcons || m_areaHeight <= 0 || paths.isEmpty()) {
         return;
     }
-    for (Item& item : m_items) {
-        if (item.path == path) {
-            item.position = QPointF(std::max(0.0, x), std::max(0.0, y));
-            savePosition(item.isTrash ? item.path : QFileInfo(item.path).fileName(), item.position);
-            break;
+    // All offsets use the same starting layout. Moving one icon can otherwise
+    // displace the next selected icon before its coordinates have been read.
+    const QSet<QString> moved(paths.cbegin(), paths.cend());
+    bool found = false;
+    for (auto& item : m_items) {
+        if (moved.contains(item.path)) {
+            item.position = QPointF(std::max(0.0, item.cell.x() + dx), std::max(0.0, item.cell.y() + dy));
+            found = true;
         }
     }
-    layout();
-    // With the grid the saved position becomes the chosen cell's.
-    for (qsizetype i = 0; i < m_items.size(); ++i) {
-        if (m_items.at(i).path == path && m_alignToGrid) {
-            m_items[i].position = m_layout.at(i);
-            savePosition(m_items.at(i).isTrash ? path : QFileInfo(path).fileName(), m_layout.at(i));
-        }
+    if (found) {
+        layout(moved);
     }
 }
 
@@ -1145,6 +1173,7 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
     // Retain requested icon placement for conflict-free drops onto the desktop.
     // FileOps will handle collisions itself via the common conflict dialog.
     if (target.isEmpty()) {
+        QSettings settings;
         int placed = 0;
         for (const QString& source : std::as_const(valid)) {
             const QString name = QFileInfo(source).fileName();
@@ -1152,7 +1181,8 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
                 continue;
             }
             if (!m_autoArrange) {
-                savePosition(name, QPointF(std::max(0.0, x), std::max(0.0, y + placed * cellHeight())));
+                settings.setValue(
+                    positionKey(name), QPointF(std::max(0.0, x), std::max(0.0, y + placed * cellHeight())));
                 ++placed;
             }
             if (m_pendingSelect.isEmpty()) {

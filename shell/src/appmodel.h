@@ -4,8 +4,8 @@
 #pragma once
 
 #include "appsearchfields.h"
+#include "listdiff.h"
 
-#include <QAbstractListModel>
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QMap>
@@ -22,7 +22,7 @@ class KnownApps;
 
 // The list of installed applications, read from the standard .desktop files
 // (the same ones KDE, GNOME and the rest of the Linux world use).
-class AppModel : public QAbstractListModel {
+class AppModel : public ListDiff::Model {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
@@ -165,8 +165,10 @@ public:
     // the desktop), if it's the same app; empty otherwise.
     Q_INVOKABLE QString idForDesktopFile(const QString& path) const;
     const QList<Entry>& all() const { return m_all; }
-    // The .desktop file of an open window, from its app_id (such as
-    // "org.kde.konsole" -> "org.kde.konsole.desktop"). Empty if unknown.
+    // A window or stream ID. The returned entry is borrowed until the catalog changes.
+    const Entry* resolveApplication(const QString& appId) const;
+    static QString windowIcon(const Entry* app, const QString& appId);
+    // For example, "org.kde.konsole" -> "org.kde.konsole.desktop". Empty if unknown.
     QString findDesktopId(const QString& appId) const;
     // The icon of an open window, from its app_id.
     Q_INVOKABLE QString iconForAppId(const QString& appId) const;
@@ -212,6 +214,10 @@ private:
     bool launchEntry(const Entry& entry, const QList<QUrl>& files = {}) const;
 
     void loadTaskbarLaunchers();
+    void indexWindowIds() const;
+    QHash<QString, qsizetype> m_byId;
+    // Only processes that resolve window or stream IDs need these aliases.
+    mutable QHash<QString, QString> m_windowIds;
     // By id: the same launcher wins on every run when two match a window.
     QMap<QString, Entry> m_taskbarLaunchers;
     QList<Entry> m_all; // sorted by name

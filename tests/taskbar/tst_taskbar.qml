@@ -838,6 +838,34 @@ Item {
             tryCompare(b.hiddenTrayIcons, "length", 7)
         }
 
+        function test_tray_preserves_icons_during_refresh_and_reorder() {
+            addTray(4)
+            showTray(2)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            const first = child(b, "trayIcon-0")
+            const second = child(b, "trayIcon-1")
+            const hidden = child(overflow, "trayOverflowIcon-1")
+            Tray.setProperty(0, "title", "New title")
+            Tray.setProperty(3, "title", "New hidden title")
+            compare(child(b, "trayIcon-0"), first)
+            compare(first.entry.title, "New title")
+            compare(child(b, "trayIcon-1"), second)
+            compare(child(overflow, "trayOverflowIcon-1"), hidden)
+            compare(hidden.entry.title, "New hidden title")
+            Config.taskbarTrayShown = ["tray-1", "tray-0"]
+            tryCompare(first, "index", 1)
+            compare(child(b, "trayIcon-0"), second)
+            Tray.remove(2)
+            tryCompare(hidden, "index", 0)
+            compare(hidden.entry.item, 103)
+            compare(hidden.entry.row, 2)
+            mouseClick(hidden)
+            compare(Tray.activatedRow, 2)
+        }
+
         function test_tray_icon_dragged_into_and_out_of_the_drawer() {
             addTray(3)
             Config.taskbarTrayShown = ["gone", "tray-0", "tray-1"]
@@ -852,6 +880,9 @@ Item {
             const to = button.mapToItem(b.contentItem, button.width / 2, button.height / 2)
             mouseMove(b.contentItem, to.x, to.y, -1, Qt.LeftButton)
             compare(b.draggedTrayKey, "tray-0")
+            Tray.setProperty(1, "title", "Another title")
+            compare(child(b, "trayIcon-0"), first)
+            verify(first.dragging)
             mouseRelease(b.contentItem, to.x, to.y)
             tryCompare(Config, "taskbarTrayShown", ["gone", "tray-1"])
             compare(b.draggedTrayKey, "")
@@ -884,6 +915,31 @@ Item {
             compare(b.draggedTrayKey, "tray-1")
             mouseRelease(icon, 10, 40)
             compare(b.draggedTrayKey, "")
+        }
+
+        function test_escape_cancels_drawer_drag_before_release() {
+            addTray(2)
+            showTray(1)
+            const b = bar(1000)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            mouseClick(child(b, "trayOverflowButton"))
+            tryVerify(() => overflow.visible)
+            overflow.requestActivate()
+            tryVerify(() => overflow.active)
+            const icon = child(overflow, "trayOverflowIcon-0")
+            const shown = child(b, "trayIcon-0")
+            const target = shown.mapToItem(b.contentItem, 2, shown.height / 2)
+            const offset = overflow.toBar(Qt.point(0, 0))
+            mousePress(icon, 10, 10)
+            mouseMove(overflow.contentItem, target.x - offset.x, target.y - offset.y, -1, Qt.LeftButton)
+            compare(b.draggedTrayKey, "tray-1")
+            verify(b.trayMarkerX >= 0)
+            keyClick(Qt.Key_Escape)
+            tryCompare(Menus, "trayOverflow", null)
+            compare(b.draggedTrayKey, "")
+            compare(b.trayMarkerX, -1)
+            mouseRelease(b.contentItem, target.x, target.y)
+            compare(Config.taskbarTrayShown, ["tray-0"])
         }
 
         function test_holding_a_tray_icon_never_shows_a_tooltip() {

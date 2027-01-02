@@ -987,6 +987,39 @@ int FolderModel::indexOf(const QString& path) const
     return -1;
 }
 
+QVariantMap FolderModel::splitPaths(const QStringList& paths) const
+{
+    QStringList files;
+    QStringList directories;
+    if (paths.size() == 1) {
+        const int row = indexOf(paths.first());
+        if (row >= 0) {
+            (isDirAt(row) ? directories : files).append(paths.first());
+        }
+    } else if (!paths.isEmpty()) {
+        // A menu can outlive the original selection or an entire refresh.
+        // Resolve its paths against the current listing in one pass.
+        QHash<QString, int> rows;
+        rows.reserve(paths.size());
+        for (const auto& path : paths) {
+            rows.insert(path, -1);
+        }
+        for (int row = 0; row < m_items.size(); ++row) {
+            auto it = rows.find(m_items.at(row).path);
+            if (it != rows.end()) {
+                it.value() = row;
+            }
+        }
+        for (const auto& path : paths) {
+            const int row = rows.value(path);
+            if (row >= 0) {
+                (isDirAt(row) ? directories : files).append(path);
+            }
+        }
+    }
+    return { { QStringLiteral("files"), files }, { QStringLiteral("directories"), directories } };
+}
+
 QString FolderModel::listedKey(const QString& path) const
 {
     return vela::files::removal::entryKey(listedIdentity(indexOf(path)));

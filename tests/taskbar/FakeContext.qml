@@ -47,10 +47,12 @@ QtObject {
         property int revision: 0
         onDataChanged: ++revision
         onRowsMoved: ++revision
-        readonly property var entries: {
+        function createProjection(owner) { return TrayFactory.createProjection(owner) }
+        function entryAt(row) { return Object.assign({ row: row }, get(row)) }
+        readonly property var placements: {
             revision
             const rows = []
-            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i }, get(i)))
+            for (let i = 0; i < count; ++i) rows.push(entryAt(i))
             return rows
         }
         property int activatedRow: -1
@@ -124,9 +126,8 @@ QtObject {
     }
     property QtObject capture: QtObject {
         signal windowAppIdChanged(string identifier)
-        signal thumbnailReady(string identifier)
         signal windowClosed(string identifier)
-        function capture(identifiers) {}
+        function previews(owner, identifiers, screens) { return null }
         function title(identifier) { return identifier }
         function appId(identifier) { return identifier }
     }

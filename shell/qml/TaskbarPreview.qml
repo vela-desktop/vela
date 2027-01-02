@@ -38,17 +38,16 @@ Window {
     // focus loss after the new layer surface is already visible.
     property bool receivedFocus: false
     property bool appYieldedFocus: false
-    onVisibleChanged: if (!visible) receivedFocus = false
+    onVisibleChanged: if (!visible) {
+        receivedFocus = false
+        photos.close()
+    }
     onActiveChanged: {
         if (active) receivedFocus = visible
         else if (receivedFocus && latched) Menus.preview = null
     }
     property var windows: [] // [{id, title}]
     property var groups: [] // [{windows: [{id, title, tile}]}]
-    // The thumbnail version of each window (identifier -> n), once ready: it
-    // changes at every capture, so the image reloads.
-    property var ready: ({})
-
     readonly property int cardWidth: 208
     readonly property int cardHeight: 152
 
@@ -75,14 +74,7 @@ Window {
             }
         }
     }
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            const next = Object.assign({}, root.ready)
-            next[identifier] = (next[identifier] || 0) + 1
-            root.ready = next
-        }
-    }
+    WindowPreviews { id: photos }
     // A window closed (or moved) while the previews are open.
     Connections {
         target: Desktops
@@ -140,13 +132,11 @@ Window {
         const chosenGroup = !fresh && !wasWindow && groups[selected - windows.length]
             ? groups[selected - windows.length].windows.map(m => m.id).join(" ") : undefined
         const idsToShow = info.button ? info.button.windowIds : []
-        const captured = Capture.windowList()
-        const list = Array.from(idsToShow).map(id => captured.find(w => w.id === id)).filter(w => w !== undefined)
-        windows = list
-        const ids = windows.map(w => w.id)
+        windows = Capture.windowsById(idsToShow)
+        const ids = new Set(windows.map(w => w.id))
         const found = []
         for (const group of Desktops.snapGroups) {
-            if (!group.windows.some(m => ids.indexOf(m.id) >= 0)) continue
+            if (!group.windows.some(m => ids.has(m.id))) continue
             found.push({ windows: group.windows.map(m => ({
                 id: m.id, tile: m.tile, title: Capture.title(m.id)
             })) })
@@ -156,8 +146,8 @@ Window {
         // card would activate nothing.
         const choices = info.cycling ? windows.length : windows.length + groups.length
         let index = selected
-        if (chosenId !== undefined && ids.indexOf(chosenId) >= 0) {
-            index = ids.indexOf(chosenId)
+        if (chosenId !== undefined && ids.has(chosenId)) {
+            index = windows.findIndex(w => w.id === chosenId)
         } else if (chosenGroup !== undefined) {
             const at = groups.findIndex(g => g.windows.map(m => m.id).join(" ") === chosenGroup)
             if (at >= 0) index = windows.length + at
@@ -174,14 +164,14 @@ Window {
         appYieldedFocus = false
         selected = 0
         viewport.contentX = 0
+        photos.close()
         collect(info, true)
         if (windows.length === 0) return
         if (info.cycling) {
             selected = (windows.findIndex(w => w.id === info.startingWindow) + 1) % windows.length
         }
         const ids = windows.map(w => w.id)
-        for (const g of groups) g.windows.forEach(m => { if (ids.indexOf(m.id) < 0) ids.push(m.id) })
-        Capture.capture(ids)
+        for (const g of groups) g.windows.forEach(m => ids.push(m.id))
         // On the taskbar's output, centered on the button.
         const screen = Qt.application.screens.find(s => s.name === info.screen)
         if (screen && screen !== root.screen) {
@@ -195,6 +185,7 @@ Window {
         // Along a row its width, known before the cards are laid out.
         Menus.placeBesideBar(root, info.center, screen, bar.vertical ? undefined : panelWidth)
         Shell.setPanelKeyboard(root, info.latched)
+        photos.start(ids)
         visible = true // again, on another output
         if (info.latched) panel.forceActiveFocus()
         motion.open()
@@ -297,7 +288,7 @@ Window {
         offset: root.bar.towards(8)
         duration: Theme.normal
         instantExit: true
-        onClosed: root.visible = false
+        onClosed: { root.visible = false; photos.close() }
         // The travel while it moves, the panel at rest; round under the
         // expressive panel, as when it opens.
         onVisibleAreaChanged: Effects.setBlur(root, [visibleArea], Theme.expressive ? Theme.radiusOverlay : 0)
@@ -427,13 +418,11 @@ Window {
                                 }
                             }
 
-                            Image {
+                            WindowThumbnail {
                                 id: thumbnail
                                 anchors.fill: parent
-                                fillMode: Image.PreserveAspectFit
-                                source: root.ready[windowCard.modelData.id] ? "image://thumbnail/" + windowCard.modelData.id + "/" + root.ready[windowCard.modelData.id] : ""
-                                cache: false
-                                smooth: true
+                                previews: photos
+                                identifier: windowCard.modelData.id
                             }
                             WindowIcon {
                                 anchors.centerIn: parent
@@ -486,13 +475,12 @@ Window {
                                         width: (modelData.tile[2] - modelData.tile[0]) / 12 * screenShape.width - 2
                                         height: (modelData.tile[3] - modelData.tile[1]) / 12 * screenShape.height - 2
                                         clip: true
-                                        Image {
+                                        WindowThumbnail {
                                             id: memberThumb
                                             anchors.fill: parent
                                             fillMode: Image.PreserveAspectCrop
-                                            source: root.ready[member.modelData.id] ? "image://thumbnail/" + member.modelData.id + "/" + root.ready[member.modelData.id] : ""
-                                            cache: false
-                                            smooth: true
+                                            previews: photos
+                                            identifier: member.modelData.id
                                         }
                                         WindowIcon {
                                             anchors.centerIn: parent

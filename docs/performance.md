@@ -196,3 +196,66 @@ require every selection handler to guard against starting filesystem work.
 The budget is zero new preview requests while closed. The `files-views`
 test `test_closed_preview_pane_does_no_io` checks three selection changes
 while closed, then one asynchronous request when the pane opens.
+
+## Shell updates
+
+For 0.3, count work at the object that performs it. A fast delegate can
+still be expensive if every window wakes every other delegate. Keep the
+work below proportional to the affected rows or to one pass over the
+input. Use a bounded reset when a large reorder would cost more signals.
+
+| Operation | Owner and regression budget |
+|---|---|
+| Open Task View, Alt+Tab, Snap Assist, taskbar previews or the sharing chooser | [WindowPreviews](../shell/qml/WindowPreviews.qml) owns one session per opening, including any show delay. [WindowThumbnail](../shell/qml/WindowThumbnail.qml) reads only its frame. For 100 distinct IDs in 100 live delegates, expect 100 successful provider reads and none after close. |
+| Resolve an application | [AppModel](../shell/src/appmodel.cpp) indexes IDs and window aliases. Preserve rule order, including imported launchers, and invalidate on reload or import. Start listens to the window manager once. One window update reads the list once with an active query and zero times with an empty query. |
+| Change a list | [ListDiff](../shell/src/listdiff.h) applies structural changes for Start, the app catalog, desktop, taskbar and tray projections. Use stable keys and compare surviving data. A two-row swap takes one move. A count-only badge updates only its row and role. A title-only tray update keeps its delegates. |
+| Publish taskbar button geometry | [TaskbarModel](../shell/src/taskbarmodel.cpp) queues one flush per panel for a batch. For 100 buttons with one window each, send 100 rectangles. Identical geometry sends none. Reconcile membership when a window moves or closes. |
+| Drag several icons or edit Favorites | [DesktopModel](../shell/src/desktopmodel.cpp) uses one starting layout and one arrangement for a 100-icon drag. Files and the desktop pass the entire selection to [the same Favorites operations](../shell/src/links.h). Read the list once per query or edit and write at most once per edit. |
+| Refresh a service | Suppress identical workspace, network and tray snapshots. Keep a newer scan when an older cache query completes. Scope asynchronous processes to their owner and make failure, timeout and retry explicit. |
+
+[PreviewPool](../shell/src/windowpreviews.cpp) shares only in-flight work.
+A persistent cache keyed by window or output can display an earlier
+opening. A global revision causes unrelated images to reload. A unique
+token per capture avoids both. The compositor has
+[four readback slots](../compositor/src/render/render.h). Limit the pool
+to four full-size thumbnail jobs with a two-second timeout per job. A
+larger burst can fail even for small windows.
+The chooser drops outstanding output work at its 300 ms deadline before
+showing itself. Full-resolution snipping has a separate lifetime.
+
+The [static check](../scripts/ci/static/shell-updates.sh) flags known
+bypasses. Use the Qt tests to check behavior, including close, late
+completion, retry, model identity and the final state after a burst.
+
+```sh
+ctest --test-dir build -R '^(shell-(window-previews|listdiff|taskbarmodel|taskbar|tray|desktop-clipboard|appmodel-watch|searchresults|service-models)|files-(places|foldermodel))$' --output-on-failure
+```
+
+For a timing comparison, build both revisions with the same compiler,
+options and test tools. Run [shell_scaling.py](../benchmarks/shell_scaling.py)
+from the candidate checkout, once for each build on the same idle GPU.
+
+```sh
+VELA_BUILD="$PWD/build-before" python3 benchmarks/shell_scaling.py > before.jsonl
+VELA_BUILD="$PWD/build-after" python3 benchmarks/shell_scaling.py > after.jsonl
+```
+
+Each size starts a private headless session. Compare medians by panel and
+window count after excluding round zero. The shell's CPU time and PSS
+cover a complete open, hold and close cycle. Frame counters cover the whole
+output. Mapping includes input, polling and the intentional Alt+Tab delay.
+It does not establish when the last thumbnail became visible.
+
+Run each command again with `--trace-captures` and separate output files.
+This enables Wayland protocol logging and reports completed, failed and
+missing frames after the hold instead of timing a traced process. Use
+`--windows 4` as a control within the readback budget.
+
+In a local comparison against `1f0595ec`, the [12-window regression test](../tests/functional/test_shell.py)
+received five ready frames and seven failures on the base, then twelve
+ready frames on the candidate. A separate trace at 100 windows recorded
+five ready frames per panel on the base and 100 on the candidate. At 200
+windows the counts were six and 200. This changes how many images the GPU
+and shell process. Compare frame counts alongside CPU and PSS. The run
+used RelWithDebInfo, x86-64-v3, Qt 6.12.1 and a headless 1920 × 1080
+output at 100 Hz on an AMD Radeon RX 9070 XT with RADV Mesa 26.3.3.

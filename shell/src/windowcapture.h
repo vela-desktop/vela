@@ -6,7 +6,7 @@
 #include <QHash>
 #include <QImage>
 #include <QObject>
-#include <QQuickImageProvider>
+#include "windowpreviews.h"
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -27,16 +27,18 @@ struct ext_image_copy_capture_manager_v1;
 //
 // It uses libwayland directly, on Qt's connection: events arrive on the
 // default queue, which Qt dispatches in the main thread.
-class WindowCapture : public QObject {
+class WindowCapture : public QObject, private PreviewPool::Backend {
     Q_OBJECT
 
 public:
     explicit WindowCapture(QObject* parent = nullptr);
     ~WindowCapture() override;
 
-    Q_INVOKABLE void capture(const QStringList& identifiers);
-    // A photo of each output: the thumbnails are called "screen:<name>".
-    Q_INVOKABLE void captureScreens();
+    Q_INVOKABLE QObject* previews(QObject* owner, const QStringList& windows, const QStringList& screens)
+    {
+        return m_previews.open(owner, windows, screens);
+    }
+    ThumbnailProvider* provider() { return new ThumbnailProvider(&m_previews); }
     // The same at full resolution (the Snipping Tool): then screenCaptured and
     // fullImage(name). The number of outputs captured.
     int captureScreensFull();
@@ -46,7 +48,7 @@ public:
     Q_INVOKABLE QVariantList windowList() const;
     Q_INVOKABLE QString title(const QString& identifier) const;
     Q_INVOKABLE QString appId(const QString& identifier) const;
-    QImage thumbnail(const QString& identifier) const { return m_thumbnails.value(identifier); }
+    Q_INVOKABLE QVariantList windowsById(const QStringList& ids) const;
 
     // Longest side of the thumbnails, in pixels.
     static constexpr int thumbnailSize = 400;
@@ -54,7 +56,6 @@ public:
 signals:
     void windowAppIdChanged(const QString& identifier);
     void windowClosed(const QString& identifier);
-    void thumbnailReady(const QString& identifier);
     void screenCaptured(const QString& screen, bool ok);
 
 private:
@@ -63,6 +64,8 @@ private:
     friend struct CaptureCallbacks;
 
     void finishJob(Job* job, bool ok);
+    bool startPreview(quint64 token, const QString& id, bool screen) override;
+    void cancelPreview(quint64 token) noexcept override;
 
     wl_registry* m_registry = nullptr;
     wl_shm* m_shm = nullptr;
@@ -72,30 +75,8 @@ private:
     ext_image_copy_capture_manager_v1* m_copier = nullptr;
 
     QHash<ext_foreign_toplevel_handle_v1*, Window*> m_windows;
-    QHash<QString, QImage> m_thumbnails;
+    QHash<QString, Window*> m_byId;
+    PreviewPool m_previews;
     QHash<QString, QImage> m_full; // output -> whole image
     QList<Job*> m_jobs;
-};
-
-// Thumbnails for QML: "image://thumbnail/<identifier>/<version>" (the version
-// changes at every new capture, so Qt doesn't use the old one).
-class ThumbnailProvider : public QQuickImageProvider {
-public:
-    explicit ThumbnailProvider(WindowCapture* capture)
-        : QQuickImageProvider(QQuickImageProvider::Image)
-        , m_capture(capture)
-    {
-    }
-
-    QImage requestImage(const QString& id, QSize* size, const QSize&) override
-    {
-        const QImage image = m_capture->thumbnail(id.section(u'/', 0, 0));
-        if (size) {
-            *size = image.size();
-        }
-        return image;
-    }
-
-private:
-    WindowCapture* m_capture;
 };

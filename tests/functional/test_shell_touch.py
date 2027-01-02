@@ -332,6 +332,33 @@ class TouchShell(test_shell.RealShell):
     def test_move_task_view_to_the_touched_screen(self):
         self.check_panel("vela-task-view", "super+Tab", 0, 0.5)
 
+    def test_task_view_moves_the_window_preview_to_the_touched_screen(self):
+        self.vela.open_focused(400, 300)
+        self.secondary_output("normal", side="right")
+        self.config("touchscreen-output=HEADLESS-2")
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log("screen mapped to HEADLESS-2")
+
+        def check_card(output):
+            name = f"HEADLESS-{output + 1}"
+            self.panel_on("vela-task-view", name)
+
+            def preview_visible(_):
+                # Across the single centered card, vela-pattern's red channel
+                # climbs to 200 at the center and wraps at source column 256.
+                image = self.vela.pixels(output=output)
+                left, center, right = (image.at(x, 410)[0] for x in (860, 960, 1060))
+                return center > 170 and center - left > 60 and center - right > 100
+
+            self.vela.wait_for(preview_visible, read_state=False, what=f"the window preview on {name}")
+
+        with self.input_session() as send:
+            send("key", "super+Tab")
+            check_card(0)
+            self.edge(0, 0.5)
+            check_card(1)
+        self.check_desktop()
+
     def test_clipboard_reopens_after_its_touchscreen_display_disappears(self):
         other = self.secondary_output("normal", side="right")
         self.config("touchscreen-output=HEADLESS-2")

@@ -453,6 +453,32 @@ private slots:
         QCOMPARE(model.count(), 3);
     }
 
+    void splitPathsUsesCurrentEntriesInRequestOrder()
+    {
+        QTemporaryDir folder;
+        const auto first = folder.filePath(QStringLiteral("a"));
+        const auto second = folder.filePath(QStringLiteral("b"));
+        const auto dir = folder.filePath(QStringLiteral("dir"));
+        writeFile(first);
+        writeFile(second);
+        QVERIFY(QDir().mkdir(dir));
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 3);
+        const QStringList paths { second, dir, first };
+        const auto grouped = model.splitPaths(paths);
+        QCOMPARE(grouped.value("files").toStringList(), (QStringList { second, first }));
+        QCOMPARE(grouped.value("directories").toStringList(), QStringList { dir });
+
+        QVERIFY(QFile::remove(first));
+        QVERIFY(QDir().rmdir(dir));
+        writeFile(dir);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        QCOMPARE(model.splitPaths(paths).value("files").toStringList(), (QStringList { second, dir }));
+        QVERIFY(model.splitPaths({ first }).value("files").toStringList().isEmpty());
+    }
+
     void selectionOperationsAndTypeAhead()
     {
         QTemporaryDir folder;

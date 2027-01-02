@@ -18,7 +18,8 @@ FullPanel {
     readonly property int shown: shownKey && Desktops.keys.includes(shownKey)
         ? Desktops.keys.indexOf(shownKey) : Desktops.current
     property var windows: [] // [{id, title, appId, workspace}]
-    property int revision: 0 // grows at every preview ready
+    // Coalesce aspect changes from the same dispatch.
+    function updatePlacement() { aspectsChanged() }
     property var aspects: ({}) // id -> preview width/height
     property string dragging: "" // the window being dragged
 
@@ -28,11 +29,13 @@ FullPanel {
             close()
             return
         }
+        // Moving to another output closes the previous session and clears its windows.
+        showOn(target)
+        if (!visible) return
         shownKey = ""
         Menus.taskViewOpen = true
         refresh()
-        Capture.capture(windows.map(w => w.id))
-        showOn(target)
+        photos.start(windows.map(w => w.id))
         motion.open()
         content.forceActiveFocus()
         updateBlur()
@@ -87,12 +90,7 @@ FullPanel {
             }
         }
     }
-    Connections {
-        target: Capture
-        function onThumbnailReady(identifier) {
-            if (root.visible) root.revision++
-        }
-    }
+    WindowPreviews { id: photos }
     // A gesture moving this panel to a different display hides it first.
     onVisibleChanged: if (!visible && motion.opened) close()
     onDismiss: hidden => { if (hidden || !Menus.isOpen) close() }
@@ -159,7 +157,7 @@ FullPanel {
         anchors.fill: parent
         scaleFrom: 1.03
         instantExit: true
-        onClosed: root.visible = false
+        onClosed: { root.visible = false; photos.close(); root.windows = []; root.aspects = ({}) }
 
         Item {
             id: content
@@ -178,7 +176,6 @@ FullPanel {
                 // Rows of previews of the same height, the largest that fits.
                 readonly property var placement: {
                     const items = root.shownWindows
-                    root.revision // proportions change when previews arrive
                     const aspect = items.map(w => Math.max(0.5, Math.min(2.6, root.aspects[w.id] || 1.6)))
                     const maxHeight = 340
                     for (let rows = 1; rows <= Math.max(1, items.length); ++rows) {
@@ -289,22 +286,19 @@ FullPanel {
                                     width: thumb.paintedWidth
                                     height: thumb.paintedHeight
                                     radius: Theme.nested(Theme.radiusOverlay, 8, 0)
-                                    Image {
+                                    WindowThumbnail {
                                         id: thumb
                                         anchors.centerIn: parent
                                         width: thumbBox.width
                                         height: thumbBox.height
-                                        source: root.revision > 0 ? "image://thumbnail/" + card.modelData.id + "/" + root.revision : ""
-                                        fillMode: Image.PreserveAspectFit
-                                        asynchronous: false
-                                        cache: false
+                                        previews: photos
+                                        identifier: card.modelData.id
                                         onStatusChanged: {
                                             if (status === Image.Ready && implicitHeight > 0) {
                                                 const a = implicitWidth / implicitHeight
-                                                if (Math.abs((root.aspects[card.modelData.id] || 0) - a) > 0.01) {
-                                                    const copy = Object.assign({}, root.aspects)
-                                                    copy[card.modelData.id] = a
-                                                    root.aspects = copy
+                                                if (Math.abs((root.aspects[card.modelData.id] || 1.6) - a) > 0.01) {
+                                                    root.aspects[card.modelData.id] = a
+                                                    Qt.callLater(root.updatePlacement)
                                                 }
                                             }
                                         }

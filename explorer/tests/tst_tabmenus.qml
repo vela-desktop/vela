@@ -39,6 +39,7 @@ Item {
     onOpenRequested: entries => stack.open(entries, 10, 10, { keyboard: true })
     MenuStack { id: stack; anchors.fill: parent }
     SignalSpy { id: asked; target: Ops; signalName: "asked" }
+    SignalSpy { id: favorites; target: Places; signalName: "favoritesRequested" }
 
     TestCase {
         name: "FilesTabMenus"
@@ -163,6 +164,20 @@ Item {
             compare(asked.count, 1)
             compare(asked.signalArguments[0][0], "open")
             compare(asked.signalArguments[0][1], selected)
+        }
+
+        function test_favorites_use_one_request_for_the_original_selection() {
+            page.model.selectRows(Array.from({ length: 100 }, (_, i) => i), false)
+            const selected = page.model.selectedPaths()
+            compare(selected.length, 100)
+            const favorite = page.itemEntries(selected).find(e => e.key === "file.favorite")
+            verify(favorite)
+            favorites.clear()
+            page.model.select(110)
+            favorite.action()
+            compare(favorites.count, 1)
+            compare(favorites.signalArguments[0][0], selected)
+            compare(favorites.signalArguments[0][1], true)
         }
 
         function test_open_keeps_its_file() {

@@ -104,9 +104,6 @@ Window {
         pageSlideIn.from = (name === "" ? -24 : 24) * Theme.motion
         page = name
         pageIn.restart()
-        if (name === "wifi") {
-            Network.scan() // cached networks appear immediately, rescan in background
-        }
         if (name === "bluetooth") {
             devicesView.expanded = ""
             Bluetooth.clearError()
@@ -688,6 +685,10 @@ Window {
                         available: root.visible && root.page === "wifi" && Status.wifiEnabled
                     }
                     property string connecting: "" // the network being connected to
+                    // The switch reflects the request immediately. Scan only once
+                    // NetworkManager has actually enabled the radio.
+                    readonly property bool scanReady: root.visible && visible && Status.wifiRadioEnabled
+                    onScanReadyChanged: if (scanReady) Network.scan()
                     // Its height once the networks have finished opening or
                     // closing: the panel goes there at once, not frame by frame.
                     readonly property real finalHeight: height

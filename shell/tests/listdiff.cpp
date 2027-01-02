@@ -110,6 +110,21 @@ private slots:
         }
     }
 
+    void stringKeys()
+    {
+        QStringList rows { QStringLiteral("app:a"), QStringLiteral("b.desktop") };
+        const QStringList to { QStringLiteral("b.desktop"), QStringLiteral("new.desktop"), QStringLiteral("app:a") };
+        QList<Step> steps;
+        QVERIFY(ListDiff::plan(rows, to, steps, 2));
+        QCOMPARE(describe(steps), QStringLiteral("m1-0 i1-1"));
+        ListDiff::apply(rows, steps, to);
+        QCOMPARE(rows, to);
+        // Ambiguous identity must fall back, never move a nonexistent row.
+        rows.append(rows.first());
+        QVERIFY(!ListDiff::plan(rows, to, steps, 10));
+        QVERIFY(!ListDiff::plan(to, rows, steps, 10));
+    }
+
     void givesUpPastItsLimit()
     {
         const QList<int> from { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 };

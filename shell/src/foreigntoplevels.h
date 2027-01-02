@@ -48,7 +48,7 @@ public:
     virtual void requestClose();
     // Where its button is (in `panel`'s coordinates): the compositor flies the
     // window there when it's minimized.
-    void setButtonRect(QWindow* panel, const QRect& rect);
+    virtual void setButtonRect(QWindow* panel, const QRect& rect);
 
 signals:
     void changed();

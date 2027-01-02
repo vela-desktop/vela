@@ -9,7 +9,6 @@
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"
-#include "listdiff.h"
 #include "mimeapps.h"
 #include "velatool.h"
 #include "../../common/steamgame.h"
@@ -225,7 +224,7 @@ bool parseTaskbarLauncher(QIODevice& file, const QString& path, AppModel::Entry&
 } // namespace
 
 AppModel::AppModel(QObject* parent)
-    : QAbstractListModel(parent)
+    : ListDiff::Model(parent)
 {
     m_reloadTimer.setSingleShot(true);
     m_reloadTimer.setInterval(250);
@@ -604,6 +603,12 @@ void AppModel::reload()
     m_all = std::move(entries);
     m_noDisplayOpeners = std::move(noDisplayOpeners);
     loadTaskbarLaunchers();
+    m_byId.clear();
+    m_byId.reserve(m_all.size());
+    for (qsizetype i = 0; i < m_all.size(); ++i) {
+        m_byId.insert(m_all.at(i).id, i);
+    }
+    m_windowIds.clear();
     updateRanks();
     updateSecondLines();
     const bool letterDropped = dropVanishedLetter();
@@ -727,27 +732,7 @@ void AppModel::applyFilter(bool catalogue)
         m_visible = std::move(visible);
         endResetModel();
     } else {
-        for (const ListDiff::Step& step : std::as_const(steps)) {
-            switch (step.kind) {
-            case ListDiff::Step::Remove:
-                beginRemoveRows({}, step.first, step.last);
-                m_visible.remove(step.first, step.last - step.first + 1);
-                endRemoveRows();
-                break;
-            case ListDiff::Step::Insert:
-                beginInsertRows({}, step.first, step.last);
-                m_visible.insert(step.first, step.last - step.first + 1, 0);
-                std::copy(
-                    visible.cbegin() + step.first, visible.cbegin() + step.last + 1, m_visible.begin() + step.first);
-                endInsertRows();
-                break;
-            case ListDiff::Step::Move:
-                beginMoveRows({}, step.first, step.first, {}, step.last);
-                m_visible.move(step.first, step.last);
-                endMoveRows();
-                break;
-            }
-        }
+        applySteps(m_visible, steps, visible);
         Q_ASSERT(m_visible == visible);
     }
     if (count() != previousCount) {
@@ -1082,52 +1067,62 @@ QVariantMap AppModel::entry(const QString& id) const
     return {};
 }
 
+void AppModel::indexWindowIds() const
+{
+    // Match rule by rule. Installed entries win ties over imported ones,
+    // with catalogue order (or launcher ID order) breaking remaining ties.
+    const auto add = [this](const auto& key) {
+        const auto indexEntry = [this, &key](const Entry& entry) {
+            const QString alias = key(entry).toCaseFolded();
+            if (!alias.isEmpty() && !m_windowIds.contains(alias)) {
+                m_windowIds.insert(alias, entry.id);
+            }
+        };
+        for (const Entry& entry : m_all) {
+            indexEntry(entry);
+        }
+        for (const Entry& entry : m_taskbarLaunchers) {
+            indexEntry(entry);
+        }
+    };
+    add([](const Entry& e) { return e.id.chopped(8); });
+    add([](const Entry& e) { return e.wmClass; });
+    add([](const Entry& e) { return e.steamApp; });
+    add([](const Entry& e) { return e.id.chopped(8).section(u'.', -1); });
+    add([](const Entry& e) { return e.program; });
+}
+
 QString AppModel::findDesktopId(const QString& appId) const
 {
     if (appId.isEmpty()) {
         return {};
     }
-    const auto baseId = [](const Entry& e) { return e.id.chopped(8); }; // without ".desktop"
-    const auto program = [](const Entry& e) { return e.program; };
-    // From the most reliable rule to the roughest. Modern apps use their
-    // .desktop file name as app_id.
-    const std::function<bool(const Entry&)> rules[] = {
-        [&](const Entry& e) { return baseId(e).compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) { return e.wmClass.compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) { return e.steamApp.compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) { return baseId(e).section(u'.', -1).compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) { return program(e).compare(appId, Qt::CaseInsensitive) == 0; },
-    };
-    // Rule by rule over both sets: an imported launcher's exact rule wins over
-    // an installed app's rougher one; on the same rule, the installed app.
-    for (const auto& matches : rules) {
-        for (const Entry& e : m_all) {
-            if (matches(e)) {
-                return e.id;
-            }
-        }
-        for (const Entry& e : m_taskbarLaunchers) {
-            if (matches(e)) {
-                return e.id;
-            }
-        }
+    if (m_windowIds.isEmpty()) {
+        indexWindowIds();
     }
-    return {};
+    return m_windowIds.value(appId.toCaseFolded());
+}
+
+const AppModel::Entry* AppModel::resolveApplication(const QString& appId) const
+{
+    return find(findDesktopId(appId));
+}
+
+QString AppModel::windowIcon(const Entry* app, const QString& appId)
+{
+    return app && !app->icon.isEmpty() ? app->icon : windowThemeName(appId);
 }
 
 QString AppModel::iconForAppId(const QString& appId) const
 {
-    const QString desktopId = findDesktopId(appId);
-    const QString icon = desktopId.isEmpty() ? QString() : entry(desktopId).value(QStringLiteral("iconName")).toString();
-    return icon.isEmpty() ? windowThemeName(appId) : icon;
+    return windowIcon(resolveApplication(appId), appId);
 }
 
 const AppModel::Entry* AppModel::find(const QString& id) const
 {
-    for (const Entry& e : m_all) {
-        if (e.id == id) {
-            return &e;
-        }
+    const auto row = m_byId.constFind(id);
+    if (row != m_byId.cend()) {
+        return &m_all.at(*row);
     }
     const auto launcher = m_taskbarLaunchers.constFind(id);
     return launcher == m_taskbarLaunchers.cend() ? nullptr : &launcher.value();
@@ -1406,6 +1401,9 @@ QString AppModel::importTaskbarLauncher(const QUrl& url)
         return {};
     }
     m_taskbarLaunchers.insert(id, std::move(entry));
+    m_windowIds.clear();
+    ++m_catalogRevision;
+    emit catalogRevisionChanged();
     return id;
 }
 

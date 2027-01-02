@@ -58,9 +58,8 @@ public:
     Q_INVOKABLE void eject(const QString& device);
 
     QVariantList favorites() const;
-    Q_INVOKABLE bool isFavorite(const QString& path) const;
     Q_INVOKABLE bool allFavorites(const QStringList& paths) const;
-    Q_INVOKABLE void setFavorite(const QString& path, bool on);
+    Q_INVOKABLE void setFavorites(const QStringList& paths, bool on);
     Q_INVOKABLE bool isPinned(const QString& path) const;
     Q_INVOKABLE void pin(const QString& path);
     Q_INVOKABLE void unpin(const QString& path);

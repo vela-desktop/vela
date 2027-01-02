@@ -198,19 +198,47 @@ private slots:
         writeFile(b, "b");
 
         Places places;
+        QSignalSpy changed(&places, &Places::favoritesChanged);
         QVERIFY(!places.allFavorites({ a, b }));
-        places.setFavorite(a, true);
-        QVERIFY(places.isFavorite(a));
+        places.setFavorites({ a }, true);
+        QVERIFY(places.allFavorites({ a }));
         QVERIFY(!places.allFavorites({ a, b }));
 
-        places.setFavorite(b, true);
+        changed.clear();
+        places.setFavorites({ b, a, b }, true);
+        QCOMPARE(changed.size(), 1);
         QVERIFY(places.allFavorites({ a, b }));
-        QCOMPARE(places.favorites().size(), 2);
+        const auto favorites = places.favorites();
+        QCOMPARE(favorites.size(), 2);
+        QCOMPARE(favorites.first().toMap().value(QStringLiteral("path")).toString(), b);
+        QCOMPARE(favorites.last().toMap().value(QStringLiteral("path")).toString(), a);
 
-        places.setFavorite(a, false);
-        places.setFavorite(b, false);
+        places.setFavorites(QStringList(), false);
+        QCOMPARE(changed.size(), 1);
+        // Another settings writer can remove both before the Files menu dispatches.
+        Places other;
+        other.setFavorites({ a, b }, false);
+        places.setFavorites({ a, b }, false);
+        QCOMPARE(changed.size(), 2);
+        QVERIFY(places.favorites().isEmpty());
         QVERIFY(!places.allFavorites({ a, b }));
         QVERIFY(!places.allFavorites({}));
+    }
+
+    void oneNotificationForALargeSelection()
+    {
+        Places places;
+        QStringList paths;
+        for (int i = 0; i < 100; ++i) {
+            paths.append(m_home.filePath(QStringLiteral("many/%1.txt").arg(i)));
+        }
+        QSignalSpy changed(&places, &Places::favoritesChanged);
+        places.setFavorites(paths, true);
+        QCOMPARE(changed.size(), 1);
+        QVERIFY(places.allFavorites(paths));
+        places.setFavorites(paths, false);
+        QCOMPARE(changed.size(), 2);
+        QVERIFY(!places.allFavorites(paths));
     }
 
     void recentFilesAsyncRefresh()

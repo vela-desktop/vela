@@ -6,6 +6,7 @@
 #include "controls.h"
 #include "dates.h"
 #include "quicktest.h"
+#include "tray.h"
 #include "windowicons.h"
 
 #include <QAccessible>
@@ -54,6 +55,8 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("WindowIcons"), icons);
         qmlRegisterSingletonType(QUrl::fromLocalFile(QStringLiteral(SHELL_STYLE_SOURCE)),
             "Vela.Shell.Test", 1, 0, "Styles");
+        // Use the real projections with fake item data. Never start the bus watcher.
+        engine->rootContext()->setContextProperty(QStringLiteral("TrayFactory"), new TrayModel(engine));
         QQmlComponent component(engine, QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/FakeContext.qml")));
         QObject* context = component.create();
         if (!context) {
