@@ -320,7 +320,7 @@ class ControlledConditions(unittest.TestCase):
             with self.assertRaisesRegex(BenchError, "Actual panel brightness"):
                 check_actual_brightness(brightness_snapshot(None, "eDP-1", sysfs))
 
-    def panel_readback(self, levels, *, initial, applied=None):
+    def panel_readback(self, levels, *, initial, applied=None, power=None, sampled=None):
         from unittest.mock import Mock
 
         outputs = plasma()
@@ -329,7 +329,8 @@ class ControlledConditions(unittest.TestCase):
         identities = {row["name"]: {"connector": "card0-" + row["name"], "edid_sha256": "a" * 64}
                       for row in outputs}
         panel = dict(identities["eDP-1"], backend="sysfs-backlight", device="panel", maximum=400, value=230)
-        snapshot = dict(profile=profile, output_identities=identities, brightness=panel, power_sources={})
+        snapshot = dict(profile=profile, output_identities=identities, brightness=panel,
+                        power_sources={} if power is None else power[0])
         host = Mock()
         host.run.return_value.stdout = encoded(profile["outputs"])
         readings = [dict(panel, value=400) | level for level in levels]
@@ -344,13 +345,34 @@ class ControlledConditions(unittest.TestCase):
         with (patch.object(conditions, "user_command"), patch.object(conditions, "set_power"),
               patch.object(conditions, "output_identities", return_value=identities),
               patch.object(conditions, "power_snapshot", return_value="performance"),
-              patch.object(conditions, "power_sources", return_value={}),
+              patch.object(conditions, "power_sources", return_value={} if power is None else power[1]),
               patch.object(conditions, "set_brightness",
                            side_effect=lambda *args: set_brightness(*args, sysfs=root)) as self.write_panel,
               patch.object(conditions, "brightness_snapshot", side_effect=readings) as self.read_panel,
               patch.object(conditions.time, "sleep") as self.wait_panel):
             operation = conditions.apply_conditions if initial else conditions.verify_conditions
-            return operation(host, {}, Layout(), "plasma", snapshot)
+            options = {"sampled": sampled} if sampled is not None else {}
+            return operation(host, {}, Layout(), "plasma", snapshot, **options)
+
+    def test_supply_readback_records_gaps_without_claiming_a_change(self):
+        for initial in (False, True):
+            for start, current in ((None, "1"), ("1", None)):
+                power = ({"AC": start}, {"AC": current})
+                with self.subTest(initial=initial, power=power):
+                    observed = self.panel_readback([{}], initial=initial, power=power)
+                    self.assertEqual(observed["power_sources"], {"AC": current})
+                    self.assertEqual(power[0], {"AC": start})
+            for power in (({"AC": "1"}, {"AC": "0"}), ({"AC": None}, {}), ({}, {"AC": None})):
+                with self.subTest(initial=initial, power=power), self.assertRaisesRegex(BenchError, "[Pp]ower source"):
+                    self.panel_readback([{}], initial=initial, power=power)
+
+        from vela_bench.energy import SampledConditions
+        start = {"AC": None}
+        sampled = SampledConditions({"brightness": {}, "power_sources": start})
+        self.panel_readback([{}], initial=True, power=(start, {"AC": "1"}), sampled=sampled)
+        self.panel_readback([{}], initial=False, power=(start, {"AC": None}), sampled=sampled)
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            self.panel_readback([{}], initial=False, power=(start, {"AC": "0"}), sampled=sampled)
 
     def test_initial_panel_ramp_requires_exact_maximum_without_rewriting(self):
         from unittest.mock import call

@@ -15,7 +15,7 @@ import time
 
 from . import BenchError
 from .archive import decode_json
-from .energy import power_sources
+from .energy import SampledConditions, power_sources
 from .host import SAFE_ENV, Layout, HostOperationError
 from .diagnostics import user_command
 from .targets import KSCREEN, WLR_RANDR, measured
@@ -557,7 +557,7 @@ def snapshot_conditions(host, layout, sessions, *, activate=False):
             "power_sources": power_sources()}
 
 
-def apply_conditions(host, record, layout, target, snapshot):
+def apply_conditions(host, record, layout, target, snapshot, *, sampled=None):
     query = user_command(record, layout, "display", display_command(layout, target))
     actual = normalized_outputs(host.run(query, timeout=32).stdout, target)
     if output_identities(actual) != snapshot["output_identities"]:
@@ -566,7 +566,7 @@ def apply_conditions(host, record, layout, target, snapshot):
     host.run(user_command(record, layout, "display", display_command(layout, target, profile["outputs"])), timeout=32)
     set_power(host, "performance")
     applied = set_brightness(host, snapshot["brightness"], snapshot["brightness"]["maximum"])
-    return verify_conditions(host, record, layout, target, snapshot, initial_panel=applied)
+    return verify_conditions(host, record, layout, target, snapshot, initial_panel=applied, sampled=sampled)
 
 
 def check_actual_brightness(brightness):
@@ -576,7 +576,7 @@ def check_actual_brightness(brightness):
             raise BenchError("Actual panel brightness differs from the controlled maximum")
 
 
-def verify_conditions(host, record, layout, target, snapshot, *, initial_panel=None):
+def verify_conditions(host, record, layout, target, snapshot, *, initial_panel=None, sampled=None):
     began = time.monotonic_ns()
     actual = normalized_outputs(host.run(user_command(record, layout, "display", display_command(layout, target)), timeout=32).stdout, target)
     identities = output_identities(actual)
@@ -606,23 +606,25 @@ def verify_conditions(host, record, layout, target, snapshot, *, initial_panel=N
             time.sleep(.1)
             brightness = read_panel(brightness)
     check_actual_brightness(brightness)
-    if power_snapshot(host) != "performance" or power_sources() != snapshot["power_sources"]:
-        raise BenchError("Power profile or power source changed during the block")
+    if power_snapshot(host) != "performance":
+        raise BenchError("Power profile changed during the block")
+    sources = power_sources(known=snapshot["power_sources"])
+    (sampled or SampledConditions(snapshot)).check_sources(sources)
     return {"status": "passed", "begin_monotonic_ns": began, "end_monotonic_ns": time.monotonic_ns(),
             "outputs": actual, "output_identities": identities,
             "brightness": brightness, "power_profile": "performance",
-            "power_sources": snapshot["power_sources"]}
+            "power_sources": sources}
 
 
-def audit_condition_readback(snapshot, target, observed):
+def audit_condition_readback(snapshot, target, observed, *, sampled=None):
     """Recheck a normalized physical output inventory without touching hardware."""
     try:
         profile = snapshot["profile"]
         if (snapshot["source"] != "declared-wayland-greeter" or profile != desired_profile(snapshot["outputs"])
                 or observed["status"] != "passed" or observed["power_profile"] != "performance"
-                or observed["power_sources"] != snapshot["power_sources"]
                 or observed["output_identities"] != snapshot["output_identities"]):
             raise BenchError("Physical profile, power source or monitor identity changed")
+        (sampled or SampledConditions(snapshot)).check_sources(observed["power_sources"])
         # Both adapters serialize the same normalized fields. Re-resolve the
         # mode using this backend's own IDs, exactly as in verify_conditions.
         outputs = observed["outputs"]

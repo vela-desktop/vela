@@ -354,6 +354,7 @@ class ResourceAccounting(unittest.TestCase):
 
         def condition(host, record, directory, target, layout, label, *args, **kwargs):
             nonlocal now
+            self.assertIs(kwargs['conditions'], sampled)
             events.append(label)
             now += 1_000_000_000
             return {}
@@ -362,7 +363,9 @@ class ResourceAccounting(unittest.TestCase):
                 patch.object(workloads.time, 'monotonic_ns', side_effect=lambda: now), \
                 patch.object(workloads.time, 'sleep', side_effect=wait), \
                 patch.object(workloads, 'resource_condition', side_effect=condition):
-            record = {'measurement_conditions': {'brightness': {}, 'power_sources': {}}}
+            snapshot = {'brightness': {}, 'power_sources': {'AC': None}}
+            sampled = energy.SampledConditions(snapshot)
+            record = {'measurement_conditions': snapshot, 'sampled_conditions': sampled}
             result = workloads.run_workload(None, record, Path(tmp), 'vela', None, {}, 'overhead', lambda: None)
         self.assertEqual(result['status'], 'passed')
         self.assertEqual(events, [10, 'idle', 2, 'active-animation', 2, 'window-interaction',
@@ -766,6 +769,45 @@ class ResourceCampaign(unittest.TestCase):
             raw['energy_samples'][9]['power_supply'] = {'devices': {'BAT0': {'type': 'Battery', 'status': status}}}
             atomic_json(path, raw)
         with self.assertRaisesRegex(BenchError, 'changed discharge state'):
+            audit_measurements(source, target, block['profile'], 'overhead')
+
+    def test_overhead_replay_links_intermittent_wireless_readings_across_windows(self):
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import audit_block, latest
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 0)
+        data = latest(self.layout)
+        block = data['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        state = read_json(source/'state.json')
+        state['conditions_snapshot'].update(source='declared-wayland-greeter', power_sources={'pad': None})
+        state['suite_identity'] = {}
+        atomic_json(source/'state.json', state)
+        for suffix in ('conditions', 'conditions-before', 'conditions-after'):
+            atomic_json(source/f'{target}-{suffix}.json', {'power_sources': {'pad': None}})
+
+        def write_source(label, online):
+            path = source/f'{target}-resources-{label}.json'
+            raw = read_json(path)
+            raw['energy_samples'][9]['power_supply'] = {
+                'devices': {'pad': {'type': 'Wireless', 'scope': 'System', 'online': online}}}
+            atomic_json(path, raw)
+
+        write_source('idle', 1)
+        write_source('active-animation', None)
+        applied = {'status': 'passed', 'observed_power_sources': {'pad': None}}
+        with patch('vela_bench.campaign.audit_pilot', return_value=applied):
+            audit = audit_block(source, block, data['plan'], state)
+            self.assertEqual(audit['observed_power_sources'], {'pad': '1'})
+        for suffix in ('conditions', 'conditions-before', 'conditions-after'):
+            path = source/f'{target}-{suffix}.json'
+            atomic_json(path, {'power_sources': {'pad': '0'}})
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(BenchError, 'Power source changed'):
+                audit_measurements(source, target, block['profile'], 'overhead')
+            atomic_json(path, {'power_sources': {'pad': None}})
+        write_source('local-application', 0)
+        with self.assertRaisesRegex(BenchError, 'Power source changed'):
             audit_measurements(source, target, block['profile'], 'overhead')
 
     def test_overhead_replay_checks_profile_against_interior_samples_and_animation_feedback(self):

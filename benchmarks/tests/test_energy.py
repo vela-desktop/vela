@@ -221,6 +221,41 @@ class Energy(unittest.TestCase):
                 with self.assertRaisesRegex(BenchError, "Power source changed"):
                     guard.check(self.samples[-1])
 
+    def test_intermittent_online_preserves_the_device_and_first_known_state(self):
+        for kind in ("Wireless", "Mains"):
+            with self.subTest(kind=kind):
+                charger = self.device("power_supply/charger", type=kind, scope="System")
+                (charger / "online").unlink(missing_ok=True)
+                snapshot = {"brightness": {"backend": "ddcutil-vcp10"},
+                            "power_sources": conditions.power_sources(self.root)}
+                guard = energy.SampledConditions(snapshot)
+                self.device("power_supply/charger", online=1)
+                self.capture()
+                guard.check(self.samples[-1])
+                self.capture_with_read_error("online")
+                guard.check(self.samples[-1])
+                self.assertEqual(snapshot["power_sources"], {"charger": None})
+                self.device("power_supply/charger", online=0)
+                self.capture()
+                with self.assertRaisesRegex(BenchError, "Power source changed"):
+                    guard.check(self.samples[-1])
+
+    def test_power_hotplug_is_detected_even_without_online(self):
+        def guard():
+            return energy.SampledConditions({"brightness": {"backend": "ddcutil-vcp10"},
+                                              "power_sources": conditions.power_sources(self.root)})
+        absent = guard()
+        charger = self.device("power_supply/charger", type="Wireless", scope="System")
+        self.capture()
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            absent.check(self.samples[-1])
+        present = guard()
+        present.check(self.samples[-1])
+        charger.rename(self.root / "disconnected")
+        self.capture()
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            present.check(self.samples[-1])
+
     def test_hotplug_distinguishes_external_power_from_peripherals(self):
         self.device("power_supply/mouse", type="USB", scope="Device", online=1)
         self.device("power_supply/BAT0", type="Battery", scope="System", online=1)

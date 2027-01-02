@@ -212,6 +212,62 @@ class PhysicalSession(unittest.TestCase):
         for name in ("plasma-conditions", "plasma-conditions-before", "plasma-conditions-after"):
             self.reject(name, ["brightness", "actual"], 99)
 
+    def test_initially_unknown_power_preserves_applied_and_bracketing_values(self):
+        from vela_bench.energy import SampledConditions
+        from vela_bench.qualification import audit_pilot
+
+        self.receipts()
+        snapshot = self.state["conditions_snapshot"]
+        snapshot["power_sources"] = {"AC": None}
+        state = dict(stage="done", result="passed", cleanup_errors=[], conditions_restore={"status": "passed"},
+                     conditions_snapshot=snapshot, plan={"instrument_calibration": False, "presentation_probe": False},
+                     campaign_block={"measurement_executed": True, "block": {"phase": "overhead"}})
+        atomic_json(self.directory / "state.json", state)
+        result = audit_pilot(self.directory, "vela", instruments=False)
+        self.assertEqual(result["observed_power_sources"], {"AC": "1"})
+        for suffix in ("", "-before"):
+            name = f"vela-conditions{suffix}.json"
+            atomic_json(self.directory / name, dict(self.files[name], power_sources={"AC": None}))
+        state["power_readbacks"] = {"vela": [{"AC": "1"}, {"AC": None}]}
+        atomic_json(self.directory / "state.json", state)
+        result = audit_pilot(self.directory, "vela", instruments=False)
+        self.assertEqual(result["observed_power_sources"], {"AC": "1"})
+        state["power_readbacks"]["vela"].append({"AC": "0"})
+        atomic_json(self.directory / "state.json", state)
+        self.assertEqual(audit_pilot(self.directory, "vela", instruments=False)["status"], "failed")
+        sampled = SampledConditions(snapshot)
+        pilot.audit_suite_session(self.directory, "vela", self.context, self.state, sampled=sampled)
+        self.assertEqual(sampled.sources, {"AC": "1"})
+        self.assertEqual(snapshot["power_sources"], {"AC": None})
+
+    def test_standalone_pilot_rechecks_panel_evidence_before_overhead_and_fault_acceptance(self):
+        from vela_bench.host import FAULT_UNIT
+        from vela_bench.qualification import audit_pilot
+
+        self.receipts(panel=True)
+        state = dict(stage="done", result="passed", cleanup_errors=[], conditions_restore={"status": "passed"},
+                     conditions_snapshot=self.state["conditions_snapshot"],
+                     campaign_block={"measurement_executed": True, "block": {"phase": "overhead"}},
+                     plan={"instrument_calibration": False, "presentation_probe": False})
+        observed = self.files["vela-conditions.json"]
+        for fault in (None, "crash"):
+            if fault:
+                state.update(stage="failed", result="failed", fault_injected=fault, fault_uinput_cleanup="passed",
+                             unit=FAULT_UNIT, supervision={"SERVICE_RESULT": "signal"})
+            atomic_json(self.directory / "state.json", state)
+            for change, expected in (({}, "passed"), ({"actual": 99}, "failed"), ({"actual": True}, "failed"),
+                                     ({"actual": 99, "value": 99, "maximum": 99}, "failed"), ({"value": 99}, "failed")):
+                with self.subTest(fault=fault, change=change):
+                    receipt = dict(observed, brightness=dict(observed["brightness"], **change))
+                    atomic_json(self.directory / "vela-conditions.json", receipt)
+                    result = audit_pilot(self.directory, "vela", fault, instruments=False)
+                    self.assertEqual(result["status"], expected, result)
+            # Older panels may report only the requested level.
+            legacy = copy.deepcopy(observed)
+            del legacy["brightness"]["actual"]
+            atomic_json(self.directory / "vela-conditions.json", legacy)
+            self.assertEqual(audit_pilot(self.directory, "vela", fault, instruments=False)["status"], "passed")
+
     def test_workload_records_must_fit_the_guarded_physical_window(self):
         import json
         self.receipts()
@@ -275,6 +331,7 @@ class PhysicalSession(unittest.TestCase):
         directory = self.directory / "live"
         directory.mkdir()
         state = self.state
+        state["conditions_snapshot"]["power_sources"] = {"AC": None}
         for field in ("suite_identity", "suite_workload_start_ns", "suite_workload_end_ns"):
             del state[field]
         request = {"measurement_executed": True, "workload": "synthetic",
@@ -309,8 +366,12 @@ class PhysicalSession(unittest.TestCase):
                 10, 11, 31, 32, 51, 52, 71, 72]
             replace("run_input", side_effect=[{"status": "passed", "session_accounting": {"status": "passed"},
                           "metrics": {"injection_to_presentation_upper_ms": {"p50": t}}} for t in (5, 7, 45)])
-            replace("verify_conditions", side_effect=[self.files[f"vela-conditions{suffix}.json"]
-                                                       for suffix in ("", "-before", "-after")])
+            # Only the pre-calibration verification sees the charger online.
+            checks = [self.files[f"vela-conditions{suffix}.json"] for suffix in ("", "-before", "-after")]
+            initial = copy.deepcopy(checks[0])
+            for check in checks:
+                check["power_sources"] = {"AC": None}
+            replace("verify_conditions", side_effect=[initial, *checks[1:]])
             guard = replace("InputIsolation").return_value
             guard.evidence.return_value = self.files["input-isolation.json"]
             guard.error = None
@@ -326,6 +387,7 @@ class PhysicalSession(unittest.TestCase):
             inhibitor.release.assert_called_once()
         recorded = read_json(directory / "state.json")
         self.assertEqual(recorded["result"], "passed")
+        self.assertEqual(recorded["power_readbacks"]["vela"], [{"AC": "1"}, {"AC": None}, {"AC": None}])
         self.context["launcher_files"] = {"/tools/vela_bench/activity.py": "a" * 64}
         pilot.audit_suite_session(directory, "vela", self.context, recorded)
         recorded["system_activity"]["after-workload"]["begin_ns"] = 69

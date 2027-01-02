@@ -614,7 +614,7 @@ def run_workload(host,record,directory,target,layout,profile,phase,health,progre
                 resources.accounting_cgroup(record['uid'], private_slice)
                 result.update(private_slice=private_slice, physical_acceptance=False)
             else:
-                conditions = energy.SampledConditions(record['measurement_conditions'])
+                conditions = record.get('sampled_conditions') or energy.SampledConditions(record['measurement_conditions'])
             services = resources.system_inventory()
             atomic_json(directory / f'{target}-resources-system.json', services)
             result['settling_begin_monotonic_ns']=time.monotonic_ns()
@@ -665,7 +665,7 @@ def audit_condition_timing(source, label, previous_end, intervals):
     return cleanup
 
 
-def audit_measurements(directory,target,profile,phase,*,private_slice=None):
+def audit_measurements(directory,target,profile,phase,*,private_slice=None,sampled=None):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-measurements.json')
     legacy=saved.get('method')==SPEC_V3['version']
@@ -725,10 +725,17 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
         previous_end=ended
         conditions = None
         if saved['method'] == VERSION and private_slice is None:
-            snapshot = read_json(directory/'state.json')['conditions_snapshot']
+            state = read_json(directory/'state.json')
+            snapshot = state['conditions_snapshot']
             if not isinstance(snapshot, dict) or snapshot.get('profile') != profile:
                 raise BenchError('Resource conditions differ from the physical session')
-            conditions = energy.SampledConditions(snapshot)
+            conditions = sampled or energy.SampledConditions(snapshot)
+            # A source unreadable at the greeter may have a known state only
+            # in a bracketing readback. Every known value must agree.
+            if snapshot.get('source') == 'declared-wayland-greeter':
+                suffixes = ('conditions', 'conditions-before', 'conditions-after') if 'suite_identity' in state else ('conditions',)
+                for suffix in suffixes:
+                    conditions.check_sources(read_json(directory/f'{target}-{suffix}.json')['power_sources'])
         for label in labels:
             sample=saved['scenarios'][label]
             source=read_json(directory/f'{target}-resources-{label}.json')

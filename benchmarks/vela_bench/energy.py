@@ -256,16 +256,39 @@ def _system(samples, times):
             "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / duration}
 
 
-def _external_sources(devices):
-    # Linux supply types vary by driver. Keep a known source present through
-    # a failed online read, but exclude batteries and peripheral supplies.
-    return {key: device.get("online") for key, device in devices.items()
-            if device.get("scope") != "Device" and device.get("type") != "Battery"}
+def _external_sources(devices, known=()):
+    # Keep presence separate from a missing online reading. A completely
+    # unreadable entry can retain a known identity but cannot prove a new one.
+    result = {}
+    for key, device in devices.items():
+        if device.get("scope") == "Device" or device.get("type") == "Battery":
+            continue
+        online = device.get("online")
+        if device.get("type") or _counter(online) or key in known:
+            result[key] = str(online) if _counter(online) else None
+    return result
 
 
-def power_sources(sysfs=Path("/sys")):
+def power_sources(sysfs=Path("/sys"), *, known=()):
     devices = _inventory(sysfs, "power_supply").get("devices", {})
-    return {key: str(value) for key, value in _external_sources(devices).items() if _counter(value)}
+    return _external_sources(devices, known)
+
+
+def merge_power_readings(known, audit):
+    """Keep the first observed state even when every greeter snapshot had a gap."""
+    readings = {name: value for name, value in audit.get("observed_power_sources", {}).items()
+                if value is not None}
+    if any(known.get(name, value) != value for name, value in readings.items()):
+        raise BenchError("Power source changed between accepted blocks")
+    known.update(readings)
+
+
+def accepted_power_readings(blocks):
+    known = {}
+    for block in blocks:
+        if block["status"] == "complete":
+            merge_power_readings(known, block["audit"])
+    return known
 
 
 class SampledConditions:
@@ -278,15 +301,23 @@ class SampledConditions:
         self.sources = dict(snapshot["power_sources"])
         self.discharging = {}
 
+    def check_sources(self, observed, *, during="the block"):
+        """Learn the first available state without rewriting the greeter snapshot."""
+        if not isinstance(observed, dict) or self.sources.keys() != observed.keys():
+            raise BenchError(f"Power source changed during {during}")
+        for key, value in observed.items():
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.isdecimal() or self.sources[key] not in (None, value):
+                raise BenchError(f"Power source changed during {during}")
+            self.sources[key] = value
+
     def check(self, sample_row):
         if sample_row["private"]:
             raise BenchError("Physical resource window contains private energy samples")
         devices = sample_row["power_supply"].get("devices")
         if devices is not None:
-            sources = _external_sources(devices)
-            if (self.sources.keys() - sources.keys()
-                    or any(_counter(value) and self.sources.get(key) != str(value) for key, value in sources.items())):
-                raise BenchError("Power source changed during resource sampling")
+            self.check_sources(_external_sources(devices, self.sources), during="resource sampling")
         for key, device in (devices or {}).items():
             if device.get("scope") == "Device":
                 continue

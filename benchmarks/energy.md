@@ -19,8 +19,18 @@ The initial inventory and the P4 sampler use the same rule for external
 power. They compare the `online` value of every non-battery supply except
 those marked `scope=Device`. This includes USB charging modes and wireless
 chargers even when the driver omits `scope`. Adding or removing a system
-supply invalidates the block. A missing reading for a known supply does
-not by itself establish a change.
+supply invalidates the block even when `online` is unreadable. The
+snapshot and readbacks retain its name with a null value in that case.
+Within a block, the first available value sets the reference. Missing
+readings never replace it. Setup, the workload and the final check share
+this reference without modifying the frozen campaign snapshot. Replay
+compares the recorded readbacks and interior samples by the same rule.
+
+When a snapshot contains an unreadable source, the block audit records
+`observed_power_sources` separately. Later accepted blocks must agree
+with every known value, including after a resume. A missing value cannot
+erase an earlier reading. Comparing separate campaigns also excludes
+conflicting observed states. Failed attempts never set the reference.
 
 A battery can report a discharge transition even if its driver omits
 `scope` or reports `Unknown`. P4 v11 rejects the comparison in that case.

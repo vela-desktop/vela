@@ -25,6 +25,7 @@ from .archive import (
 )
 from .calibration import require_uinput
 from .discovery import campaign_targets, discover, file_hash
+from .energy import SampledConditions, accepted_power_readings, merge_power_readings
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
 from .platform_workloads import ACTIVE_VERSIONS, CORPUS_VERSIONS, SESSION_VERSIONS
@@ -197,12 +198,18 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
         return audit
     checks = audit["checks"] = dict(audit.get("checks", {}))
     context = plan["context"]
+    # Reconstruct missing initial power states from every available receipt,
+    # without changing the snapshot or the summary of historical blocks.
+    sampled = None
+    if "observed_power_sources" in audit:
+        sampled = SampledConditions(state["conditions_snapshot"])
+        sampled.check_sources(audit["observed_power_sources"])
     if plan.get("case") == "suite":
         # A package transaction after the coordinator's last inventory must
         # not silently attribute a different executable to this campaign.
         target = block["target"]
         from .pilot import audit_suite_session
-        audit_suite_session(source, target, context, state, evidence_files)
+        audit_suite_session(source, target, context, state, evidence_files, sampled=sampled)
         if "system_activity" in state:
             from . import activity
             audit["system_activity"] = {"method": activity.METHOD, "samples": state["system_activity"]}
@@ -226,7 +233,7 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
             from .measurements import PAIRED_VERSIONS
             from .workloads import audit_measurements
             audit["measurements"] = audit_measurements(source, block["target"],
-                state["conditions_snapshot"]["profile"], block["phase"])
+                state["conditions_snapshot"]["profile"], block["phase"], sampled)
             checks["measurement_raw_evidence"] = True
             if expected['workload'] in PAIRED_VERSIONS and block['phase']=='slow-apps':
                 checks['contention_uid_binding']=audit['measurements'].get('contention_uid')==plan['context']['uid']
@@ -258,6 +265,8 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
         suite.gpu_identity(dict(block, audit=audit))
         suite.load_placement(dict(block, audit=audit))
         checks["load_device_identity"] = True
+    if sampled is not None:
+        audit["observed_power_sources"] = sampled.sources
     audit["status"] = "passed" if all(checks.values()) else "failed"
     return audit
 
@@ -534,6 +543,7 @@ def inspect_campaign(directory):
             record = completion(directory, block, required=True)
         accepted.append({**block, "audit": record["audit"], "profile": record["profile"],
                          "pilot_run_id": record["pilot_run_id"], "status": "complete"})
+    accepted_power_readings(accepted)
     scheduled = plan["kind"] == "execution-campaign"
     measured = scheduled and plan["case"] == "measure"
     observed = scheduled and plan["case"] == "observe"
@@ -868,6 +878,7 @@ def execute(
                 pending.append(block)
             else:
                 completed[block["id"]] = record
+        known_power = accepted_power_readings(completed.values())
         print(f"Campaign {plan['run_id']}: {len(pending)} pending blocks; completed blocks are retained.", flush=True)
         nominal = sum(block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60) for block in pending)
         print(
@@ -1042,6 +1053,7 @@ def execute(
                             os.fsync(stream.fileno())
                         evidence[path.name] = checked_digest(file_hash(path))
                 sync_directory(source)
+                merge_power_readings(known_power, audit)
                 attempt.update(status="complete", evidence=evidence, profile=state["conditions_snapshot"]["profile"])
             except (BenchError, OSError, ValueError, KeyboardInterrupt) as exc:
                 cancelled = isinstance(exc, KeyboardInterrupt)
@@ -1665,6 +1677,7 @@ def _audit_export_block(directory, files, data, plan, block):
         fresh["status"] != "passed"
         or saved.get("status") != "passed"
         or checks != saved.get("checks", {})
+        or fresh.get("observed_power_sources") != saved.get("observed_power_sources")
         or fresh.get("calibration") != saved.get("calibration")
         or fresh.get("measurements") != saved.get("measurements")
         or fresh.get("desktop_observation") != saved.get("desktop_observation")
@@ -1791,6 +1804,7 @@ def _read_export(directory):
                             if block["status"] == "complete" else block)
     else:
         accepted = audit_legacy_export(directory, files, data)
+    accepted_power_readings(accepted)
     if data["kind"] == "calibration-campaign":
         qualification = qualification_summary(accepted, list(plan["context"]["targets"]))
         if qualification != data.get("qualification"):

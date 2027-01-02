@@ -351,6 +351,7 @@ def condition_changes(rows):
 
 def compare_results(left, right, *, target=None):
     """Compare already reopened exports. Only the chosen artifact may vary."""
+    from .energy import accepted_power_readings
     from .series import contrasts
     identity = [d["plan"]["context"]["targets"] for d in (left, right)]
     shared = set(identity[0]) & set(identity[1])
@@ -358,6 +359,9 @@ def compare_results(left, right, *, target=None):
         raise BenchError("The requested target must occur in both archives")
     conditions = [_conditions(side) for side in (left, right)]
     changed = differences(*conditions)
+    a, b = (accepted_power_readings(side["blocks"]) for side in (left, right))
+    for name in sorted(a.keys() & b.keys()):
+        changed.extend(differences(a[name], b[name], f"observed_power_sources.{name}"))
     artifact_changes = differences(*identity, "targets")
     diagnostics = []
     if left["run_id"] == right["run_id"]:

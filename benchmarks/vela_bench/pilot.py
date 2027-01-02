@@ -32,6 +32,7 @@ from .archive import append_event, atomic_json, durable_mkdir, read_json, resume
 from .discovery import COMPONENTS, sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, probe_profile, run_probe
+from .energy import SampledConditions
 from .conditions import apply_conditions, restore_conditions, restore_non_output_conditions, snapshot_conditions, verify_conditions
 from .input_isolation import InputIsolation, POLICY as INPUT_POLICY, cursor_environment, prepare_cursor_profile
 from .session_profile import POLICY as PROFILE_POLICY, autostart_inventory, prepare_profile
@@ -857,7 +858,7 @@ def audit_workload_clocks(directory, target, start, end, files=None):
                             raise BenchError(f"{path.name} commit clock outside the physical workload window")
 
 
-def audit_suite_session(directory, target, context, state, evidence_files=None):
+def audit_suite_session(directory, target, context, state, evidence_files=None, *, sampled=None):
     """Reopen physical session receipts for the unified matrix, never private fixtures."""
     from .conditions import audit_condition_readback
     from .qualification import evidence_name
@@ -904,9 +905,10 @@ def audit_suite_session(directory, target, context, state, evidence_files=None):
                 or guard["error"] is not None or guard["hotplug_events"] != []):
             raise BenchError("Physical input isolation differs from the approved policy")
         timeline = []
+        sampled = sampled or SampledConditions(state["conditions_snapshot"])
         for suffix in ("conditions", "conditions-before", "conditions-after"):
             observed = evidence(f"{target}-{suffix}.json")
-            audit_condition_readback(state["conditions_snapshot"], target, observed)
+            audit_condition_readback(state["conditions_snapshot"], target, observed, sampled=sampled)
             if suffix == "conditions-after":
                 timeline.extend((state["suite_workload_start_ns"], state["suite_workload_end_ns"]))
             timeline.extend((observed["begin_monotonic_ns"], observed["end_monotonic_ns"]))
@@ -1194,7 +1196,8 @@ def worker(host, layout=Layout()):
                     idle_guard.acquire()
                 if state.get("conditions_snapshot"):
                     update(directory, state, "configure", target=target)
-                    observed = apply_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    sampled = SampledConditions(state["conditions_snapshot"])
+                    observed = apply_conditions(host, record, layout, target, state["conditions_snapshot"], sampled=sampled)
                     atomic_json(directory / f"{target}-conditions.json", observed)
                 if state.get("fault"):
                     fault_input, sysname = prepare_fault_input(host, layout, directory)
@@ -1224,8 +1227,17 @@ def worker(host, layout=Layout()):
                             diagnostic_failures.append(f"{target}/{scenario}: {outcome.get('error', 'failed')}")
                         input_guard.check()
                         verify_session(host, record, state, layout)
+                def verify_block_conditions():
+                    snapshot = state["conditions_snapshot"]
+                    reading = verify_conditions(host, record, layout, target, snapshot, sampled=sampled)
+                    # Pre-calibration and standalone checks have no separate
+                    # receipt. They can provide the only known supply state.
+                    if None in snapshot["power_sources"].values():
+                        state.setdefault("power_readbacks", {}).setdefault(target, []).append(reading["power_sources"])
+                    return reading
+
                 if state.get("conditions_snapshot"):
-                    before = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    before = verify_block_conditions()
                 def health():
                     input_guard.check()
                     if idle_guard is not None:
@@ -1252,7 +1264,7 @@ def worker(host, layout=Layout()):
                             diagnostic_failures.append(f"{target}: known 40 ms defect not distinguished by input timing")
                     atomic_json(directory / f"{target}-calibration.json", {"schema": 1, "conditions": calibration,
                         "sensitivity_minimum_difference_ms": 25, "comparative_benchmark": False})
-                    before = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    before = verify_block_conditions()
                 if request:
                     phase = request["block"]["phase"]
                     update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
@@ -1272,6 +1284,7 @@ def worker(host, layout=Layout()):
                         if phase in ("scaling", "overhead") or request["workload"] in EXTENDED_VERSIONS:
                             workload_record = dict(workload_record,
                                 measurement_conditions=state["conditions_snapshot"],
+                                sampled_conditions=sampled,
                                 before_input=lambda: check_input_target(input_guard, target_vt, layout),
                                 output_identities=state["conditions_snapshot"]["output_identities"])
                         if suite_block:
@@ -1286,7 +1299,7 @@ def worker(host, layout=Layout()):
                             state["system_activity"]["after-workload"] = activity.snapshot(layout.root)
                         if measured["status"] != "passed":
                             diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
-                        after = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                        after = verify_block_conditions()
                         if suite_block:
                             atomic_json(directory / f"{target}-conditions-after.json", after)
                             input_guard.check()
