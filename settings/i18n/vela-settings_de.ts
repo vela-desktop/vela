@@ -141,10 +141,6 @@ Systemspezifikationen
         <translation>Support</translation>
     </message>
     <message>
-        <source>Report a problem</source>
-        <translation>Problem melden</translation>
-    </message>
-    <message>
         <source>Create a diagnostic report to send to Vela&apos;s developers</source>
         <translation>Einen Diagnosebericht für die Entwickler von Vela erstellen</translation>
     </message>
@@ -256,10 +252,6 @@ Systemspezifikationen
         <translation>Schaltflächen, Auswahlen, aktive Elemente in der Taskleiste und in Menüs</translation>
     </message>
     <message>
-        <source>Themes</source>
-        <translation>Designs</translation>
-    </message>
-    <message>
         <source>Source</source>
         <translation>Quelle</translation>
     </message>
@@ -294,10 +286,6 @@ Systemspezifikationen
     <message>
         <source>Color %1 of %2</source>
         <translation>Farbe %1 von %2</translation>
-    </message>
-    <message>
-        <source>Custom color</source>
-        <translation>Benutzerdefinierte Farbe</translation>
     </message>
     <message>
         <source>View colors</source>
@@ -370,10 +358,6 @@ Systemspezifikationen
         <translation>Sehen</translation>
     </message>
     <message>
-        <source>Magnifier</source>
-        <translation>Bildschirmlupe</translation>
-    </message>
-    <message>
         <source>Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it</source>
         <translation>Win+Plus öffnet die Bildschirmlupe und vergrößert, Win+Minus verkleinert, Win+Esc schließt sie</translation>
     </message>
@@ -384,10 +368,6 @@ Systemspezifikationen
     <message>
         <source>How much each press of Win+Plus zooms in</source>
         <translation>Wie stark jeder Druck auf Win+Plus vergrößert</translation>
-    </message>
-    <message>
-        <source>Color filters</source>
-        <translation>Farbfilter</translation>
     </message>
     <message>
         <source>To see photos and colors better, or to tell colors apart with color blindness</source>
@@ -414,14 +394,6 @@ Systemspezifikationen
         <translation>Visuelle Effekte</translation>
     </message>
     <message>
-        <source>Animation effects</source>
-        <translation>Animationseffekte</translation>
-    </message>
-    <message>
-        <source>Animation duration</source>
-        <translation>Animationsdauer</translation>
-    </message>
-    <message>
         <source>How long they take, compared with Vela&apos;s suggested durations (the mark). Double-click the knob to go back to them</source>
         <translation>Wie lange sie dauern, verglichen mit den von Vela empfohlenen Dauern (die Markierung). Doppelklicke auf den Regler, um zu diesen zurückzukehren</translation>
     </message>
@@ -436,10 +408,6 @@ Systemspezifikationen
     <message>
         <source>Windows and panels move as they open, close and change. Off, they only fade, briefly</source>
         <translation>Fenster und Bereiche bewegen sich beim Öffnen, Schließen und Ändern. Ausgeschaltet werden sie nur kurz ein- und ausgeblendet</translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
-        <translation>Einrastfunktion</translation>
     </message>
     <message>
         <source>Shift, Ctrl, Alt and Win pressed and released apply to the next key: shortcuts are typed one key at a time. Pressed twice, they stay locked</source>
@@ -495,16 +463,8 @@ Systemspezifikationen
 <context>
     <name>AppsPage</name>
     <message>
-        <source>Installed apps</source>
-        <translation>Installierte Apps</translation>
-    </message>
-    <message>
         <source>Uninstall and search apps</source>
         <translation>Apps deinstallieren und suchen</translation>
-    </message>
-    <message>
-        <source>Default apps</source>
-        <translation>Standard-Apps</translation>
     </message>
     <message>
         <source>The apps that open web pages, mail, music, photos and other files</source>
@@ -592,10 +552,6 @@ Systemspezifikationen
         <translation>Es ist kein Bluetooth-Adapter vorhanden oder der Bluetooth-Dienst wird nicht ausgeführt.</translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-    <message>
         <source>Off</source>
         <translation>Aus</translation>
     </message>
@@ -606,10 +562,6 @@ Systemspezifikationen
     <message>
         <source>Mouse, keyboard, pen, audio, displays and docks, other devices</source>
         <translation>Maus, Tastatur, Stift, Audio, Bildschirme und Docks, andere Geräte</translation>
-    </message>
-    <message>
-        <source>Add device</source>
-        <translation>Gerät hinzufügen</translation>
     </message>
     <message>
         <source>Remove</source>
@@ -656,24 +608,12 @@ Systemspezifikationen
         <translation>Der von diesem PC verwendete</translation>
     </message>
     <message>
-        <source>Mouse</source>
-        <translation>Maus</translation>
-    </message>
-    <message>
         <source>Buttons, pointer speed, scrolling</source>
         <translation>Tasten, Zeigergeschwindigkeit, Scrollen</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Tippen, Gesten, Scrollen</translation>
-    </message>
-    <message>
-        <source>Sound</source>
-        <translation>Sound</translation>
     </message>
     <message>
         <source>Where sound from connected devices goes</source>
@@ -825,20 +765,12 @@ Systemspezifikationen
         <translation>Verwandte Einstellungen</translation>
     </message>
     <message>
-        <source>Snipping Tool</source>
-        <translation>Snipping Tool</translation>
-    </message>
-    <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
         <translation>Win+Umschalt+S oder Druck: ein Rechteck, ein Fenster oder der ganze Bildschirm, in die Zwischenablage kopiert und in Bilder &gt; Screenshot gespeichert</translation>
     </message>
 </context>
 <context>
     <name>ColorsPage</name>
-    <message>
-        <source>Choose your mode</source>
-        <translation>Modus auswählen</translation>
-    </message>
     <message>
         <source>Change the colors of Vela and your apps (light or dark)</source>
         <translation>Ändere die Farben von Vela und deinen Apps (hell oder dunkel)</translation>
@@ -1272,10 +1204,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Zeitzone</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Zeitformat</translation>
-    </message>
-    <message>
         <source>In the taskbar, the notification center, the lock screen and here</source>
         <translation>In der Taskleiste, im Benachrichtigungscenter, auf dem Sperrbildschirm und hier</translation>
     </message>
@@ -1286,10 +1214,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>12-hour (%1)</source>
         <translation>12 Stunden (%1)</translation>
-    </message>
-    <message>
-        <source>Date format</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Everywhere in Vela</source>
@@ -1631,10 +1555,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Helligkeit und Farbe</translation>
     </message>
     <message>
-        <source>Night light</source>
-        <translation>Nachtmodus</translation>
-    </message>
-    <message>
         <source>Use warmer colors to help you sleep</source>
         <translation>Wärmere Farben verwenden, die dir beim Einschlafen helfen</translation>
     </message>
@@ -1683,10 +1603,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Advanced</source>
         <translation>Erweitert</translation>
-    </message>
-    <message>
-        <source>Refresh rate</source>
-        <translation>Bildwiederholfrequenz</translation>
     </message>
     <message>
         <source>A higher refresh rate makes motion smoother, but uses more power</source>
@@ -1765,10 +1681,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Verwandte Einstellungen</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Hintergrund</translation>
-    </message>
-    <message>
         <source>Keep these display settings?</source>
         <translation>Diese Bildschirmeinstellungen beibehalten?</translation>
     </message>
@@ -1827,24 +1739,12 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Empfohlene Einstellungen</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Hintergrund</translation>
-    </message>
-    <message>
         <source>Pictures, colors and photos for your desktop</source>
         <translation>Bilder, Farben und Fotos für deinen Desktop</translation>
     </message>
     <message>
-        <source>Colors</source>
-        <translation>Farben</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Akzentfarbe, heller oder dunkler Modus für Apps</translation>
-    </message>
-    <message>
-        <source>Display</source>
-        <translation>Bildschirm</translation>
     </message>
     <message>
         <source>Resolution, scale, refresh rate</source>
@@ -1853,10 +1753,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Bluetooth devices</source>
         <translation>Bluetooth-Geräte</translation>
-    </message>
-    <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Off</source>
@@ -1932,10 +1828,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 </context>
 <context>
     <name>KeyboardLayoutsPage</name>
-    <message>
-        <source>Keyboard layout</source>
-        <translation>Tastaturlayout</translation>
-    </message>
     <message>
         <source>Set by environment variables</source>
         <translation>Durch Umgebungsvariablen festgelegt</translation>
@@ -2032,24 +1924,12 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 <context>
     <name>KeyboardPage</name>
     <message>
-        <source>Layouts</source>
-        <translation>Layouts</translation>
-    </message>
-    <message>
         <source>The keyboard layouts you type with, and Win+Space between them</source>
         <translation>Die Tastaturlayouts, mit denen du tippst, und Win+Leertaste zum Wechseln</translation>
     </message>
     <message>
-        <source>Typing</source>
-        <translation>Eingabe</translation>
-    </message>
-    <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
         <translation>Tastenwiederholung, Feststelltaste, Compose und der Ziffernblock</translation>
-    </message>
-    <message>
-        <source>Custom shortcuts</source>
-        <translation>Eigene Tastenkombinationen</translation>
     </message>
     <message>
         <source>Your own key combinations to open apps, commands, links and files</source>
@@ -2289,10 +2169,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Tasten</translation>
     </message>
     <message>
-        <source>Caps Lock key</source>
-        <translation>Feststelltaste</translation>
-    </message>
-    <message>
         <source>Used as the Compose key</source>
         <translation>Als Compose-Taste verwendet</translation>
     </message>
@@ -2319,10 +2195,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Off</source>
         <translation>Aus</translation>
-    </message>
-    <message>
-        <source>Compose key</source>
-        <translation>Compose-Taste</translation>
     </message>
     <message>
         <source>Your layout types characters with AltGr, which is Right Alt: they need another AltGr key now.</source>
@@ -2414,10 +2286,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <source>As it was</source>
         <comment>Num Lock</comment>
         <translation>Wie zuletzt</translation>
-    </message>
-    <message>
-        <source>Show Caps Lock on screen</source>
-        <translation>Feststelltaste auf dem Bildschirm anzeigen</translation>
     </message>
     <message>
         <source>For a moment, each time Caps Lock turns on or off</source>
@@ -2577,16 +2445,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Verwandte Einstellungen</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Tippen, Gesten, Scrollen</translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
-        <translation>Barrierefreiheit</translation>
     </message>
     <message>
         <source>Magnifier, color filters, sticky keys</source>
@@ -2653,10 +2513,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>nmcli is needed to see and change connections.</source>
         <translation>nmcli wird benötigt, um Verbindungen anzuzeigen und zu ändern.</translation>
-    </message>
-    <message>
-        <source>Wi-Fi</source>
-        <translation>WLAN</translation>
     </message>
     <message>
         <source>Connected to </source>
@@ -2766,10 +2622,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 <context>
     <name>NightLightPage</name>
     <message>
-        <source>Night light</source>
-        <translation>Nachtmodus</translation>
-    </message>
-    <message>
         <source>Warmer colors in the evening, to ease eye strain and help you sleep</source>
         <translation>Wärmere Farben am Abend, um die Augen zu entlasten und dir beim Einschlafen zu helfen</translation>
     </message>
@@ -2825,16 +2677,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 <context>
     <name>NotificationsPage</name>
     <message>
-        <source>Notifications</source>
-        <translation>Benachrichtigungen</translation>
-    </message>
-    <message>
         <source>Alerts from apps and the system, in the bottom-right corner and in the notification center (Win+N)</source>
         <translation>Hinweise von Apps und vom System, in der unteren rechten Ecke und im Benachrichtigungscenter (Win+N)</translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
-        <translation>Nicht stören</translation>
     </message>
     <message>
         <source>Notifications go straight to the notification center, without popping up</source>
@@ -2847,10 +2691,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>While an app shares or records the screen, notifications wait in the notification center</source>
         <translation>Während eine App den Bildschirm teilt oder aufzeichnet, warten Benachrichtigungen im Benachrichtigungscenter</translation>
-    </message>
-    <message>
-        <source>Show the number of notifications</source>
-        <translation>Anzahl der Benachrichtigungen anzeigen</translation>
     </message>
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
@@ -2886,20 +2726,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Wähle ein Design aus, um es anzuwenden</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Hintergrund</translation>
-    </message>
-    <message>
-        <source>Colors</source>
-        <translation>Farben</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Akzentfarbe, heller oder dunkler Modus für Apps</translation>
-    </message>
-    <message>
-        <source>Themes</source>
-        <translation>Designs</translation>
     </message>
     <message>
         <source>Installed themes, your own, the system font, icons and cursor</source>
@@ -2910,16 +2738,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Elemente und Verhalten der Taskleiste, Stile der Taskleiste und der Schnelleinstellungen</translation>
     </message>
     <message>
-        <source>Context menu</source>
-        <translation>Kontextmenü</translation>
-    </message>
-    <message>
         <source>The entries of the right-click menus, those apps add too</source>
         <translation>Die Einträge der Rechtsklickmenüs, auch die von Apps hinzugefügten</translation>
-    </message>
-    <message>
-        <source>Start</source>
-        <translation>Start</translation>
     </message>
     <message>
         <source>Desktop background picture, desktop icons</source>
@@ -2928,10 +2748,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>The Start button&apos;s icon, pinned apps, style of the Start menu</source>
         <translation>Symbol der Start-Schaltfläche, angeheftete Apps, Stil des Startmenüs</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Taskleiste</translation>
     </message>
     <message>
         <source>Background picture and media controls</source>
@@ -3003,10 +2819,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Turn off the screen after</source>
         <translation type="unfinished">Bildschirm ausschalten nach</translation>
-    </message>
-    <message>
-        <source>Suspend after</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Automatic suspend unavailable</source>
@@ -4044,10 +3856,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Konvertiert: %1</translation>
     </message>
     <message>
-        <source>Sample rate</source>
-        <translation>Abtastrate</translation>
-    </message>
-    <message>
         <source>Following the system, it changes with what plays</source>
         <translation>Folgt dem System und ändert sich mit dem, was wiedergegeben wird</translation>
     </message>
@@ -4103,10 +3911,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Akku %1 %</translation>
     </message>
     <message>
-        <source>Properties</source>
-        <translation>Eigenschaften</translation>
-    </message>
-    <message>
         <source>Couldn&apos;t change mute. Check the device state.</source>
         <translation>Die Stummschaltung konnte nicht geändert werden. Prüfe den Gerätestatus.</translation>
     </message>
@@ -4159,10 +3963,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Ausgeschaltet</translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation>Lautstärkemixer</translation>
-    </message>
-    <message>
         <source>Each app&apos;s volume, and the devices it uses</source>
         <translation>Die Lautstärke jeder App und die Geräte, die sie verwendet</translation>
     </message>
@@ -4177,10 +3977,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Custom</source>
         <translation>Benutzerdefiniert</translation>
-    </message>
-    <message>
-        <source>Sample rate</source>
-        <translation>Abtastrate</translation>
     </message>
     <message>
         <source>Sound plays at its own rate, without conversion</source>
@@ -4199,10 +3995,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Anderswo festgelegt: %1 Hz</translation>
     </message>
     <message>
-        <source>Restart audio</source>
-        <translation>Audio neu starten</translation>
-    </message>
-    <message>
         <source>If sound is stuck. Sound stops for a few seconds, and apps reconnect.</source>
         <translation>Falls der Sound hängt. Der Sound stoppt für einige Sekunden, und Apps verbinden sich neu.</translation>
     </message>
@@ -4217,10 +4009,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 </context>
 <context>
     <name>StartIconCard</name>
-    <message>
-        <source>Start button icon</source>
-        <translation>Symbol der Start-Schaltfläche</translation>
-    </message>
     <message>
         <source>The logo of %1</source>
         <translation>Das Logo von %1</translation>
@@ -4256,10 +4044,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 </context>
 <context>
     <name>StartPage</name>
-    <message>
-        <source>Start</source>
-        <translation>Start</translation>
-    </message>
     <message>
         <source>Show pinned apps</source>
         <translation>Angeheftete Apps anzeigen</translation>
@@ -4309,14 +4093,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Papierkorb</translation>
     </message>
     <message>
-        <source>Shortcuts beside Power</source>
-        <translation>Verknüpfungen neben „Ein/Aus“</translation>
-    </message>
-    <message>
-        <source>Hidden apps</source>
-        <translation>Ausgeblendete Apps</translation>
-    </message>
-    <message>
         <source>No apps are hidden</source>
         <translation>Keine Apps ausgeblendet</translation>
     </message>
@@ -4335,10 +4111,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Search</source>
         <translation>Suche</translation>
-    </message>
-    <message>
-        <source>Remember which apps I use</source>
-        <translation>Merken, welche Apps ich verwende</translation>
     </message>
     <message>
         <source>Among equal matches, the apps you open most come first. Kept on this computer only</source>
@@ -4566,24 +4338,12 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 <context>
     <name>SystemPage</name>
     <message>
-        <source>Display</source>
-        <translation>Bildschirm</translation>
-    </message>
-    <message>
         <source>Monitors, brightness, resolution, scale</source>
         <translation>Monitore, Helligkeit, Auflösung, Skalierung</translation>
     </message>
     <message>
-        <source>Sound</source>
-        <translation>Sound</translation>
-    </message>
-    <message>
         <source>Volume levels, output, input, sound devices</source>
         <translation>Lautstärke, Ausgabe, Eingabe, Soundgeräte</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Benachrichtigungen</translation>
     </message>
     <message>
         <source>Alerts from apps and the system, do not disturb, their number by the clock</source>
@@ -4592,10 +4352,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Screen and sleep, power mode</source>
         <translation>Bildschirm und Standbymodus, Energiemodus</translation>
-    </message>
-    <message>
-        <source>Clipboard</source>
-        <translation>Zwischenablage</translation>
     </message>
     <message>
         <source>Clipboard history (Win+V), clear</source>
@@ -4662,20 +4418,12 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Passwortmanager auswählen</translation>
     </message>
     <message>
-        <source>Updates</source>
-        <translation>Updates</translation>
-    </message>
-    <message>
         <source>Managed by your system</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Nach Updates suchen, Neuerungen, Update-Kanal</translation>
-    </message>
-    <message>
-        <source>About</source>
-        <translation>Info</translation>
     </message>
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
@@ -4847,20 +4595,8 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Geöffnete Fenster und virtuelle Desktops (auch mit Win+Tab)</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Zeitformat</translation>
-    </message>
-    <message>
-        <source>Show seconds</source>
-        <translation>Sekunden anzeigen</translation>
-    </message>
-    <message>
         <source>In the taskbar&apos;s clock</source>
         <translation>In der Uhr der Taskleiste</translation>
-    </message>
-    <message>
-        <source>Show the date</source>
-        <translation>Datum anzeigen</translation>
     </message>
     <message>
         <source>Clock</source>
@@ -4943,10 +4679,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Stile</translation>
     </message>
     <message>
-        <source>Taskbar</source>
-        <translation>Taskleiste</translation>
-    </message>
-    <message>
         <source>Quick settings and notification center</source>
         <translation>Schnelleinstellungen und Benachrichtigungscenter</translation>
     </message>
@@ -4957,10 +4689,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>24-hour or 12-hour, in Date &amp; time</source>
         <translation>24 oder 12 Stunden, unter „Datum und Uhrzeit“</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Benachrichtigungen</translation>
     </message>
     <message>
         <source>Do not disturb, the number of notifications next to the clock</source>
@@ -5007,10 +4735,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>The theme, and the styles and accent color over it</source>
         <translation>Das Design sowie die Stile und die Akzentfarbe darüber</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Taskleiste</translation>
     </message>
     <message>
         <source>Start menu</source>
@@ -5187,10 +4911,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 <context>
     <name>TimeLanguagePage</name>
     <message>
-        <source>Date &amp; time</source>
-        <translation>Datum und Uhrzeit</translation>
-    </message>
-    <message>
         <source>Time zone, automatic clock settings, time format</source>
         <translation>Zeitzone, automatische Uhreinstellungen, Zeitformat</translation>
     </message>
@@ -5209,14 +4929,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
 </context>
 <context>
     <name>TouchLink</name>
-    <message>
-        <source>Touch</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Touchscreen</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Press and hold, double tap, touch indicator</source>
         <translation type="unfinished"></translation>
@@ -5316,10 +5028,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>These settings apply when there&apos;s a touchpad, for example on a laptop.</source>
         <translation>Diese Einstellungen gelten, wenn ein Touchpad vorhanden ist, zum Beispiel an einem Laptop.</translation>
-    </message>
-    <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
     </message>
     <message>
         <source>Leave the touchpad on when a mouse is connected</source>
@@ -5521,10 +5229,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Not on metered connections</source>
         <translation>Nicht bei getakteten Verbindungen</translation>
-    </message>
-    <message>
-        <source>Update channel</source>
-        <translation>Update-Kanal</translation>
     </message>
     <message>
         <source>Tested, signed releases</source>
@@ -5732,10 +5436,6 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Install now</source>
         <translation>Jetzt installieren</translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
-        <translation>Nach Updates suchen</translation>
     </message>
     <message>
         <source>Sign out to finish updating. Until then, the version you signed in with keeps running.</source>

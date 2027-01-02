@@ -113,10 +113,6 @@ Especificações do sistema
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Report a problem</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Vela Report isn&apos;t installed</source>
         <translation type="unfinished"></translation>
     </message>
@@ -256,10 +252,6 @@ Especificações do sistema
         <translation>Botões, seleções, itens ativos na barra de tarefas e menus</translation>
     </message>
     <message>
-        <source>Themes</source>
-        <translation>Temas</translation>
-    </message>
-    <message>
         <source>Source</source>
         <translation>Origem</translation>
     </message>
@@ -294,10 +286,6 @@ Especificações do sistema
     <message>
         <source>Color %1 of %2</source>
         <translation>Cor %1 de %2</translation>
-    </message>
-    <message>
-        <source>Custom color</source>
-        <translation>Cor personalizada</translation>
     </message>
     <message>
         <source>View colors</source>
@@ -370,10 +358,6 @@ Especificações do sistema
         <translation>Visão</translation>
     </message>
     <message>
-        <source>Magnifier</source>
-        <translation>Lupa</translation>
-    </message>
-    <message>
         <source>Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it</source>
         <translation>Win+Mais abre a lupa e amplia, Win+Menos reduz, Win+Esc a fecha</translation>
     </message>
@@ -384,10 +368,6 @@ Especificações do sistema
     <message>
         <source>How much each press of Win+Plus zooms in</source>
         <translation>Quanto cada pressionamento de Win+Mais amplia</translation>
-    </message>
-    <message>
-        <source>Color filters</source>
-        <translation>Filtros de cor</translation>
     </message>
     <message>
         <source>To see photos and colors better, or to tell colors apart with color blindness</source>
@@ -414,14 +394,6 @@ Especificações do sistema
         <translation>Efeitos visuais</translation>
     </message>
     <message>
-        <source>Animation effects</source>
-        <translation>Efeitos de animação</translation>
-    </message>
-    <message>
-        <source>Animation duration</source>
-        <translation>Duração das animações</translation>
-    </message>
-    <message>
         <source>How long they take, compared with Vela&apos;s suggested durations (the mark). Double-click the knob to go back to them</source>
         <translation>Quanto tempo duram, em comparação com as durações sugeridas pelo Vela (a marca). Dê um clique duplo no controle para voltar a elas</translation>
     </message>
@@ -436,10 +408,6 @@ Especificações do sistema
     <message>
         <source>Windows and panels move as they open, close and change. Off, they only fade, briefly</source>
         <translation>Janelas e painéis se movem ao abrir, fechar e mudar. Desativado, apenas esmaecem brevemente</translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
-        <translation>Teclas de aderência</translation>
     </message>
     <message>
         <source>Shift, Ctrl, Alt and Win pressed and released apply to the next key: shortcuts are typed one key at a time. Pressed twice, they stay locked</source>
@@ -495,16 +463,8 @@ Especificações do sistema
 <context>
     <name>AppsPage</name>
     <message>
-        <source>Installed apps</source>
-        <translation>Aplicativos instalados</translation>
-    </message>
-    <message>
         <source>Uninstall and search apps</source>
         <translation>Desinstalar e pesquisar aplicativos</translation>
-    </message>
-    <message>
-        <source>Default apps</source>
-        <translation>Aplicativos padrão</translation>
     </message>
     <message>
         <source>The apps that open web pages, mail, music, photos and other files</source>
@@ -592,10 +552,6 @@ Especificações do sistema
         <translation>Não há adaptador Bluetooth ou o serviço Bluetooth não está em execução.</translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-    <message>
         <source>Off</source>
         <translation>Desativado</translation>
     </message>
@@ -606,10 +562,6 @@ Especificações do sistema
     <message>
         <source>Mouse, keyboard, pen, audio, displays and docks, other devices</source>
         <translation>Mouse, teclado, caneta, áudio, monitores e docks, outros dispositivos</translation>
-    </message>
-    <message>
-        <source>Add device</source>
-        <translation>Adicionar dispositivo</translation>
     </message>
     <message>
         <source>Remove</source>
@@ -656,24 +608,12 @@ Especificações do sistema
         <translation>O adaptador usado por este PC</translation>
     </message>
     <message>
-        <source>Mouse</source>
-        <translation>Mouse</translation>
-    </message>
-    <message>
         <source>Buttons, pointer speed, scrolling</source>
         <translation>Botões, velocidade do ponteiro, rolagem</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Toques, gestos, rolagem</translation>
-    </message>
-    <message>
-        <source>Sound</source>
-        <translation>Som</translation>
     </message>
     <message>
         <source>Where sound from connected devices goes</source>
@@ -825,20 +765,12 @@ Especificações do sistema
         <translation>Configurações relacionadas</translation>
     </message>
     <message>
-        <source>Snipping Tool</source>
-        <translation>Ferramenta de Captura</translation>
-    </message>
-    <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
         <translation>Win+Shift+S ou Print Screen: um retângulo, uma janela ou a tela inteira, copiados para a área de transferência e salvos em Imagens &gt; Screenshot</translation>
     </message>
 </context>
 <context>
     <name>ColorsPage</name>
-    <message>
-        <source>Choose your mode</source>
-        <translation>Escolha o modo</translation>
-    </message>
     <message>
         <source>Change the colors of Vela and your apps (light or dark)</source>
         <translation>Altere as cores do Vela e dos seus aplicativos (claro ou escuro)</translation>
@@ -1270,10 +1202,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Fuso horário</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Formato de hora</translation>
-    </message>
-    <message>
         <source>In the taskbar, the notification center, the lock screen and here</source>
         <translation>Na barra de tarefas, na central de notificações, na tela de bloqueio e aqui</translation>
     </message>
@@ -1284,10 +1212,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>12-hour (%1)</source>
         <translation>12 horas (%1)</translation>
-    </message>
-    <message>
-        <source>Date format</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Everywhere in Vela</source>
@@ -1629,10 +1553,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Brilho e cor</translation>
     </message>
     <message>
-        <source>Night light</source>
-        <translation>Luz noturna</translation>
-    </message>
-    <message>
         <source>Use warmer colors to help you sleep</source>
         <translation>Use cores mais quentes para ajudar a dormir</translation>
     </message>
@@ -1681,10 +1601,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Advanced</source>
         <translation>Avançado</translation>
-    </message>
-    <message>
-        <source>Refresh rate</source>
-        <translation>Taxa de atualização</translation>
     </message>
     <message>
         <source>A higher refresh rate makes motion smoother, but uses more power</source>
@@ -1763,10 +1679,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Configurações relacionadas</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Plano de fundo</translation>
-    </message>
-    <message>
         <source>Keep these display settings?</source>
         <translation>Manter estas configurações de tela?</translation>
     </message>
@@ -1825,24 +1737,12 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Configurações recomendadas</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Plano de fundo</translation>
-    </message>
-    <message>
         <source>Pictures, colors and photos for your desktop</source>
         <translation>Imagens, cores e fotos para sua área de trabalho</translation>
     </message>
     <message>
-        <source>Colors</source>
-        <translation>Cores</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Cor de destaque, modo claro ou escuro para aplicativos</translation>
-    </message>
-    <message>
-        <source>Display</source>
-        <translation>Tela</translation>
     </message>
     <message>
         <source>Resolution, scale, refresh rate</source>
@@ -1851,10 +1751,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Bluetooth devices</source>
         <translation>Dispositivos Bluetooth</translation>
-    </message>
-    <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Off</source>
@@ -1930,10 +1826,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>KeyboardLayoutsPage</name>
-    <message>
-        <source>Keyboard layout</source>
-        <translation>Layout do teclado</translation>
-    </message>
     <message>
         <source>Set by environment variables</source>
         <translation>Definido por variáveis de ambiente</translation>
@@ -2030,24 +1922,12 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>KeyboardPage</name>
     <message>
-        <source>Layouts</source>
-        <translation>Layouts</translation>
-    </message>
-    <message>
         <source>The keyboard layouts you type with, and Win+Space between them</source>
         <translation>Os layouts de teclado com os quais você digita, e Win+Espaço para alternar entre eles</translation>
     </message>
     <message>
-        <source>Typing</source>
-        <translation>Digitação</translation>
-    </message>
-    <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
         <translation>Repetição de teclas, Caps Lock, Compose e teclado numérico</translation>
-    </message>
-    <message>
-        <source>Custom shortcuts</source>
-        <translation>Atalhos personalizados</translation>
     </message>
     <message>
         <source>Your own key combinations to open apps, commands, links and files</source>
@@ -2287,10 +2167,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Teclas</translation>
     </message>
     <message>
-        <source>Caps Lock key</source>
-        <translation>Tecla Caps Lock</translation>
-    </message>
-    <message>
         <source>Used as the Compose key</source>
         <translation>Usada como tecla Compose</translation>
     </message>
@@ -2317,10 +2193,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Off</source>
         <translation>Desativada</translation>
-    </message>
-    <message>
-        <source>Compose key</source>
-        <translation>Tecla Compose</translation>
     </message>
     <message>
         <source>Your layout types characters with AltGr, which is Right Alt: they need another AltGr key now.</source>
@@ -2412,10 +2284,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <source>As it was</source>
         <comment>Num Lock</comment>
         <translation>Como estava</translation>
-    </message>
-    <message>
-        <source>Show Caps Lock on screen</source>
-        <translation>Mostrar Caps Lock na tela</translation>
     </message>
     <message>
         <source>For a moment, each time Caps Lock turns on or off</source>
@@ -2575,16 +2443,8 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Configurações relacionadas</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Toques, gestos, rolagem</translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
-        <translation>Acessibilidade</translation>
     </message>
     <message>
         <source>Magnifier, color filters, sticky keys</source>
@@ -2651,10 +2511,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>nmcli is needed to see and change connections.</source>
         <translation>O nmcli é necessário para ver e alterar conexões.</translation>
-    </message>
-    <message>
-        <source>Wi-Fi</source>
-        <translation>Wi-Fi</translation>
     </message>
     <message>
         <source>Connected to </source>
@@ -2764,10 +2620,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>NightLightPage</name>
     <message>
-        <source>Night light</source>
-        <translation>Luz noturna</translation>
-    </message>
-    <message>
         <source>Warmer colors in the evening, to ease eye strain and help you sleep</source>
         <translation>Cores mais quentes à noite, para aliviar o cansaço visual e ajudar você a dormir</translation>
     </message>
@@ -2823,16 +2675,8 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>NotificationsPage</name>
     <message>
-        <source>Notifications</source>
-        <translation>Notificações</translation>
-    </message>
-    <message>
         <source>Alerts from apps and the system, in the bottom-right corner and in the notification center (Win+N)</source>
         <translation>Alertas de aplicativos e do sistema, no canto inferior direito e na central de notificações (Win+N)</translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
-        <translation>Não perturbe</translation>
     </message>
     <message>
         <source>Notifications go straight to the notification center, without popping up</source>
@@ -2845,10 +2689,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>While an app shares or records the screen, notifications wait in the notification center</source>
         <translation>Enquanto um aplicativo compartilha ou grava a tela, as notificações aguardam na central de notificações</translation>
-    </message>
-    <message>
-        <source>Show the number of notifications</source>
-        <translation>Mostrar o número de notificações</translation>
     </message>
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
@@ -2884,36 +2724,16 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Selecione um tema para aplicar</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Plano de fundo</translation>
-    </message>
-    <message>
-        <source>Colors</source>
-        <translation>Cores</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Cor de destaque, modo claro ou escuro para aplicativos</translation>
-    </message>
-    <message>
-        <source>Themes</source>
-        <translation>Temas</translation>
     </message>
     <message>
         <source>Taskbar items and behaviors, styles of the taskbar and quick settings</source>
         <translation>Itens e comportamentos da barra de tarefas, estilos da barra de tarefas e das configurações rápidas</translation>
     </message>
     <message>
-        <source>Context menu</source>
-        <translation>Menu de contexto</translation>
-    </message>
-    <message>
         <source>The entries of the right-click menus, those apps add too</source>
         <translation>As entradas dos menus de clique direito, inclusive as adicionadas por aplicativos</translation>
-    </message>
-    <message>
-        <source>Start</source>
-        <translation>Iniciar</translation>
     </message>
     <message>
         <source>Desktop background picture, desktop icons</source>
@@ -2926,10 +2746,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>The Start button&apos;s icon, pinned apps, style of the Start menu</source>
         <translation>O ícone do botão Iniciar, aplicativos fixados, estilo do menu Iniciar</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Barra de tarefas</translation>
     </message>
     <message>
         <source>Background picture and media controls</source>
@@ -3001,10 +2817,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Turn off the screen after</source>
         <translation type="unfinished">Desligar a tela após</translation>
-    </message>
-    <message>
-        <source>Suspend after</source>
-        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Automatic suspend unavailable</source>
@@ -4042,10 +3854,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Convertido: %1</translation>
     </message>
     <message>
-        <source>Sample rate</source>
-        <translation>Taxa de amostragem</translation>
-    </message>
-    <message>
         <source>Following the system, it changes with what plays</source>
         <translation>Seguindo o sistema, muda conforme o que está tocando</translation>
     </message>
@@ -4101,10 +3909,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Bateria %1%</translation>
     </message>
     <message>
-        <source>Properties</source>
-        <translation>Propriedades</translation>
-    </message>
-    <message>
         <source>Couldn&apos;t change mute. Check the device state.</source>
         <translation>Não foi possível ativar ou desativar o som. Verifique o estado do dispositivo.</translation>
     </message>
@@ -4157,10 +3961,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Desligado</translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation>Mixer de volume</translation>
-    </message>
-    <message>
         <source>Each app&apos;s volume, and the devices it uses</source>
         <translation>O volume de cada aplicativo e os dispositivos que ele usa</translation>
     </message>
@@ -4175,10 +3975,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Custom</source>
         <translation>Personalizada</translation>
-    </message>
-    <message>
-        <source>Sample rate</source>
-        <translation>Taxa de amostragem</translation>
     </message>
     <message>
         <source>Sound plays at its own rate, without conversion</source>
@@ -4197,10 +3993,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Definida em outro lugar: %1 Hz</translation>
     </message>
     <message>
-        <source>Restart audio</source>
-        <translation>Reiniciar áudio</translation>
-    </message>
-    <message>
         <source>If sound is stuck. Sound stops for a few seconds, and apps reconnect.</source>
         <translation>Se o som estiver travado. O som para por alguns segundos e os aplicativos se reconectam.</translation>
     </message>
@@ -4215,10 +4007,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>StartIconCard</name>
-    <message>
-        <source>Start button icon</source>
-        <translation>Ícone do botão Iniciar</translation>
-    </message>
     <message>
         <source>The logo of %1</source>
         <translation>O logotipo de %1</translation>
@@ -4254,10 +4042,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>StartPage</name>
-    <message>
-        <source>Start</source>
-        <translation>Iniciar</translation>
-    </message>
     <message>
         <source>Show pinned apps</source>
         <translation>Mostrar aplicativos fixados</translation>
@@ -4307,14 +4091,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Lixeira</translation>
     </message>
     <message>
-        <source>Shortcuts beside Power</source>
-        <translation>Atalhos ao lado de Energia</translation>
-    </message>
-    <message>
-        <source>Hidden apps</source>
-        <translation>Apps ocultos</translation>
-    </message>
-    <message>
         <source>No apps are hidden</source>
         <translation>Nenhum app está oculto</translation>
     </message>
@@ -4333,10 +4109,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Search</source>
         <translation>Pesquisa</translation>
-    </message>
-    <message>
-        <source>Remember which apps I use</source>
-        <translation>Lembrar quais apps eu uso</translation>
     </message>
     <message>
         <source>Among equal matches, the apps you open most come first. Kept on this computer only</source>
@@ -4564,24 +4336,12 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>SystemPage</name>
     <message>
-        <source>Display</source>
-        <translation>Tela</translation>
-    </message>
-    <message>
         <source>Monitors, brightness, resolution, scale</source>
         <translation>Monitores, brilho, resolução, escala</translation>
     </message>
     <message>
-        <source>Sound</source>
-        <translation>Som</translation>
-    </message>
-    <message>
         <source>Volume levels, output, input, sound devices</source>
         <translation>Níveis de volume, saída, entrada, dispositivos de som</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Notificações</translation>
     </message>
     <message>
         <source>Alerts from apps and the system, do not disturb, their number by the clock</source>
@@ -4590,10 +4350,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Screen and sleep, power mode</source>
         <translation>Tela e suspensão, modo de energia</translation>
-    </message>
-    <message>
-        <source>Clipboard</source>
-        <translation>Área de transferência</translation>
     </message>
     <message>
         <source>Clipboard history (Win+V), clear</source>
@@ -4660,20 +4416,12 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Selecionar gerenciador de senhas</translation>
     </message>
     <message>
-        <source>Updates</source>
-        <translation>Atualizações</translation>
-    </message>
-    <message>
         <source>Managed by your system</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Verificar atualizações, novidades, canal de atualização</translation>
-    </message>
-    <message>
-        <source>About</source>
-        <translation>Sobre</translation>
     </message>
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
@@ -4845,20 +4593,8 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Janelas abertas e áreas de trabalho virtuais (também com Win+Tab)</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Formato de hora</translation>
-    </message>
-    <message>
-        <source>Show seconds</source>
-        <translation>Mostrar segundos</translation>
-    </message>
-    <message>
         <source>In the taskbar&apos;s clock</source>
         <translation>No relógio da barra de tarefas</translation>
-    </message>
-    <message>
-        <source>Show the date</source>
-        <translation>Mostrar a data</translation>
     </message>
     <message>
         <source>Clock</source>
@@ -4941,10 +4677,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Estilos</translation>
     </message>
     <message>
-        <source>Taskbar</source>
-        <translation>Barra de tarefas</translation>
-    </message>
-    <message>
         <source>Quick settings and notification center</source>
         <translation>Configurações rápidas e central de notificações</translation>
     </message>
@@ -4955,10 +4687,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>24-hour or 12-hour, in Date &amp; time</source>
         <translation>24 horas ou 12 horas, em Data e hora</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Notificações</translation>
     </message>
     <message>
         <source>Do not disturb, the number of notifications next to the clock</source>
@@ -5005,10 +4733,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>The theme, and the styles and accent color over it</source>
         <translation>O tema, e os estilos e a cor de destaque sobre ele</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Barra de tarefas</translation>
     </message>
     <message>
         <source>Start menu</source>
@@ -5185,10 +4909,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>TimeLanguagePage</name>
     <message>
-        <source>Date &amp; time</source>
-        <translation>Data e hora</translation>
-    </message>
-    <message>
         <source>Time zone, automatic clock settings, time format</source>
         <translation>Fuso horário, configurações automáticas do relógio, formato de hora</translation>
     </message>
@@ -5207,14 +4927,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>TouchLink</name>
-    <message>
-        <source>Touch</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Touchscreen</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Press and hold, double tap, touch indicator</source>
         <translation type="unfinished"></translation>
@@ -5314,10 +5026,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>These settings apply when there&apos;s a touchpad, for example on a laptop.</source>
         <translation>Estas configurações se aplicam quando há um touchpad, por exemplo em um notebook.</translation>
-    </message>
-    <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
     </message>
     <message>
         <source>Leave the touchpad on when a mouse is connected</source>
@@ -5519,10 +5227,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Not on metered connections</source>
         <translation>Não em conexões limitadas</translation>
-    </message>
-    <message>
-        <source>Update channel</source>
-        <translation>Canal de atualização</translation>
     </message>
     <message>
         <source>Tested, signed releases</source>
@@ -5730,10 +5434,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Install now</source>
         <translation>Instalar agora</translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
-        <translation>Verificar atualizações</translation>
     </message>
     <message>
         <source>Sign out to finish updating. Until then, the version you signed in with keeps running.</source>

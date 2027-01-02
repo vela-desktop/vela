@@ -149,13 +149,6 @@
     </message>
 </context>
 <context>
-    <name>BluetoothDialog</name>
-    <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-</context>
-<context>
     <name>BluetoothPrompts</name>
     <message>
         <source>Pair with %1?</source>
@@ -712,16 +705,8 @@
 <context>
     <name>NotificationCenter</name>
     <message>
-        <source>Notifications</source>
-        <translation>Benachrichtigungen</translation>
-    </message>
-    <message>
         <source>Silenced while your screen is shared</source>
         <translation>Stummgeschaltet, solange dein Bildschirm geteilt wird</translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
-        <translation>Nicht stören</translation>
     </message>
     <message>
         <source>Clear all</source>
@@ -1001,10 +986,6 @@
         <translation>Zurück</translation>
     </message>
     <message>
-        <source>Wi-Fi</source>
-        <translation>WLAN</translation>
-    </message>
-    <message>
         <source>Network</source>
         <translation>Netzwerk</translation>
     </message>
@@ -1013,24 +994,12 @@
         <translation>Nicht verbunden</translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-    <message>
         <source>Airplane mode</source>
         <translation>Flugzeugmodus</translation>
     </message>
     <message>
         <source>Energy saver</source>
         <translation>Energiesparmodus</translation>
-    </message>
-    <message>
-        <source>Night light</source>
-        <translation>Nachtmodus</translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
-        <translation>Barrierefreiheit</translation>
     </message>
     <message>
         <source>Wi-Fi is turned off.</source>
@@ -1109,10 +1078,6 @@
         <translation>Soundausgabe</translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation>Lautstärkemixer</translation>
-    </message>
-    <message>
         <source>Speakers</source>
         <translation>Lautsprecher</translation>
     </message>
@@ -1123,18 +1088,6 @@
     <message>
         <source>More volume settings</source>
         <translation>Weitere Lautstärkeeinstellungen</translation>
-    </message>
-    <message>
-        <source>Magnifier</source>
-        <translation>Bildschirmlupe</translation>
-    </message>
-    <message>
-        <source>Color filters</source>
-        <translation>Farbfilter</translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
-        <translation>Einrastfunktion</translation>
     </message>
     <message>
         <source>More accessibility settings</source>
