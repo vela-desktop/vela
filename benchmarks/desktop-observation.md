@@ -72,6 +72,10 @@ that already shows movement still counts for response timing.
 
 Reaching the destination before the last move or leaving it after arrival
 invalidates the action even if the captures include intermediate positions.
+V9 checks each capture against the requested position or size with the same
+two-pixel tolerance per axis. Settling within that range cannot establish
+an intermediate position, a reversal or a pause. The stable suffix still
+requires exact agreement with the final geometry for at least two captures.
 When the captures leave the trajectory unresolved, the verified destination
 can still establish displacement.
 The action records `movement_observation` as `endpoint-only` when no
@@ -204,6 +208,8 @@ Subtract the time available outside the gesture from the measured work,
 allowing 1 ms for GPU timestamp uncertainty. A positive remainder proves
 overlap even when the counters are sampled only every 500 ms. A late
 completion read by itself cannot establish overlap.
+Replay also checks that work and elapsed time agree in each pair of
+samples, using the [same counter checks as P2](README.md#p2-neutral-client-measurements).
 
 For each B3 control and load, v6 and v7 check the visual change on opening and
 the return to baseline on closing. It requires the scene to lose native

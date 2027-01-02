@@ -519,6 +519,12 @@ feedback and validates each B3 stimulus separately. For delayed producers,
 only commits inside the measured interval contribute to the median. For
 contention, the first and last samples inside each interval must establish
 progress under the specified load. The streams must cover the whole window.
+P2 v5 and P3 v9 also check every adjacent pair of samples per CPU worker
+or serial GPU queue. Completed chunks or jobs and their time counters must
+advance together. Work must fit in the elapsed interval, allowing 1 ms
+for clock skew. When only one GPU job completed, the interval starts at
+its recorded submission. A final repeated GPU reading may leave both
+counters unchanged.
 
 The versioned `p2-neutral-client-v5` workload fixes these samples for both modes:
 

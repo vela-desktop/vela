@@ -350,17 +350,23 @@ def timed_movement(rows, actions, position):
         if row['end_monotonic_ns'] <= moves[0]['before_monotonic_ns'] and position(row) != initial:
             raise BenchError('Window geometry changed before the first pointer movement')
     start, end = (list(map(int, command['command'].split()[1:])) for command in (actions[0], moves[-1]))
-    for a, b, x, y, size in zip(initial, final, start, end, (rows[1]['width'], rows[1]['height']), strict=True):
-        expected = round((y - x) * (size - 1) / 65535)
-        if abs(b - a - expected) > POINTER['endpoint_tolerance_pixels']:
-            raise BenchError('Window missed the requested pointer destination')
+    size = rows[1]['width'], rows[1]['height']
+    destination = [origin + round((to_point - from_point) * (span - 1) / 65535)
+                   for origin, from_point, to_point, span in zip(initial, start, end, size, strict=True)]
+
+    def at_destination(row):
+        return all(abs(value - expected) <= POINTER['endpoint_tolerance_pixels']
+                   for value, expected in zip(position(row), destination, strict=True))
+
+    if not at_destination(rows[-1]):
+        raise BenchError('Window missed the requested pointer destination')
     tail = rows[-POINTER['stable_tail_samples']:]
     if (tail[0]['begin_monotonic_ns'] < moves[-1]['after_monotonic_ns']
             or any(position(row) != final for row in tail)):
         raise BenchError('Missing stable window samples after the final pointer movement')
     first, last = moves[0]['after_monotonic_ns'], moves[-1]['before_monotonic_ns']
     post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= first]
-    endpoint_only = all(position(row) in (initial, final) for row in post)
+    endpoint_only = all(position(row) == initial or at_destination(row) for row in post)
     # During the first step the display may still show the origin. Require a
     # full step before treating an unchanged capture as evidence of a jump,
     # but retain any earlier visible response for timing.
@@ -368,10 +374,10 @@ def timed_movement(rows, actions, position):
     if endpoint_only and any(row['begin_monotonic_ns'] >= interior and row['end_monotonic_ns'] <= last
                              for row in post):
         raise BenchError('Insufficient distinct window geometries during movement')
-    if any(row['end_monotonic_ns'] <= last and position(row) == final for row in rows[2:]):
+    if any(row['end_monotonic_ns'] <= last and at_destination(row) for row in rows[2:]):
         raise BenchError('Window reached the destination before the final pointer movement')
     # A capture spanning the gesture still precedes every later capture.
-    if any(position(a) == final and position(b) != final for a, b in zip(rows[2:], rows[3:])):
+    if any(at_destination(a) and not at_destination(b) for a, b in zip(rows[2:], rows[3:])):
         raise BenchError('Window moved again after reaching the destination')
     if endpoint_only:
         # Override both grid timing bounds in extended observations. Only the
@@ -382,8 +388,9 @@ def timed_movement(rows, actions, position):
                                            lambda row: position(row) == final)
     if transient is None:
         raise BenchError('Missing stable window response to pointer movement')
-    # Neither the scheduled hold before moving nor the mandatory stable tail
-    # is evidence of a pause during the trajectory.
+    # Stability requires exact agreement. Settling inside the destination
+    # can delay that agreement without indicating a pause on the way there.
+    transient = [row for row in transient if not at_destination(row)]
     if len(transient) < 2:
         return dict(timing, unchanged_adjacent_observations=None, longest_observed_unchanged_interval_upper_ms=None)
     return dict(timing, **movement_repeats(transient, position))

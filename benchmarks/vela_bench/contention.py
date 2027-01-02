@@ -13,6 +13,7 @@ SPEC={'cpu':{'method':'pinned-integer-contention-v1','worker_cap':32,'iterations
       'capture':False,'controls':'fresh-input-and-motion-no-load-before-each-load',
       'saturation_claimed':False}
 MAX_IDLE_NS = 2_000_000_000
+CLOCK_TOLERANCE_NS = 1_000_000
 
 
 def integer(row,key,minimum=0):
@@ -77,6 +78,17 @@ def bounds(rows, window, keys, *, verify_progress, interior=False):
             for key in keys:
                 if integer(row,key)<previous[key]:
                     raise BenchError('Contention counter reset')
+            if interior:
+                # Each pinned worker or serial GPU queue finishes its work
+                # before sampling. Check each pair in P2 v5 and P3 v9, with
+                # a small allowance for skew between clock reads.
+                count, clock = keys[:2]
+                work = row[clock] - previous[clock]
+                if (row[count] > previous[count]) != (work > 0) or work > gap + CLOCK_TOLERANCE_NS:
+                    raise BenchError('Inconsistent contention counters between samples')
+                # Only the GPU producer emits an unconditional EOF reading.
+                if not work and not (count == 'jobs' and index == len(rows)):
+                    raise BenchError('Contention counters stalled before sample')
             if verify_progress:
                 if row[keys[0]] > previous[keys[0]]:
                     last_progress = stamp
@@ -159,6 +171,10 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True, int
                 if row['jobs'] > previous['jobs']:
                     if submitted < previous['monotonic_ns'] or submitted <= previous['last_submit_ns']:
                         raise BenchError('GPU job advances without a new submission timestamp')
+                    if interior and row['jobs'] == previous['jobs'] + 1:
+                        elapsed_ns = row['monotonic_ns'] - submitted
+                        if row['gpu_time_ns'] - previous['gpu_time_ns'] > elapsed_ns + CLOCK_TOLERANCE_NS:
+                            raise BenchError('GPU time counter exceeds the single job submission interval')
                 elif submitted != previous['last_submit_ns'] or row['gpu_time_ns'] != previous['gpu_time_ns']:
                     raise BenchError('GPU load counters changed without a completed job')
             previous = row

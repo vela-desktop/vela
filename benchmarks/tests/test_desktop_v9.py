@@ -90,6 +90,44 @@ class PointerTiming(unittest.TestCase):
         with self.subTest(fault='early'), self.assertRaisesRegex(BenchError, 'before the final pointer movement'):
             desktop_base.action_metrics(rows, inputs, 'drag')
 
+    def test_arrival_and_departure_use_the_requested_position_not_the_final_sample(self):
+        rows, inputs = sparse_motion(spacing=150, offset=140)
+        # Both extremes are within two pixels of the request, four apart.
+        for row in rows[6:]:
+            row['markers'][0]['x'] -= 2
+        previous = rows[5]['markers'][0]['x']
+        rows[5]['markers'][0]['x'] = rows[1]['markers'][0]['x'] + 164
+        with self.assertRaisesRegex(BenchError, 'before the final pointer movement'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+        # After arrival, moving from -1 to -3 leaves the requested destination
+        # even though the window is only one pixel from its final position.
+        rows[5]['markers'][0]['x'] = previous
+        rows[6]['markers'][0]['x'] += 1
+        rows[7]['markers'][0]['x'] -= 1
+        with self.assertRaisesRegex(BenchError, 'after reaching the destination'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+
+    def test_settling_at_the_destination_is_neither_a_reversal_nor_a_pause(self):
+        rows, inputs = sparse_motion(spacing=150, offset=140)
+        for row in rows[7:9]:
+            row['markers'][0]['x'] -= 1
+        result = desktop_base.action_metrics(rows, inputs, 'drag')
+        self.assertEqual(result['first_observed_stable_state_upper_ms'], 1100)
+        self.assertEqual(result['unchanged_adjacent_observations'], 0)
+        self.assertEqual(result['longest_observed_unchanged_interval_upper_ms'], 0)
+        rows[-2]['markers'][0]['x'] -= 1
+        with self.assertRaisesRegex(BenchError, 'stable window samples'):
+            desktop_base.action_metrics(rows, inputs, 'drag')
+
+        # One intermediate capture cannot quantify pauses, even if the
+        # window settles through several slightly different positions.
+        rows, inputs = sparse_motion(offset=140)
+        rows[3]['markers'][0]['x'] += 1
+        result = desktop_base.action_metrics(rows, inputs, 'drag')
+        self.assertEqual(result['first_observed_response_upper_ms'], 50)
+        self.assertIsNone(result['unchanged_adjacent_observations'])
+        self.assertIsNone(result['longest_observed_unchanged_interval_upper_ms'])
+
     def test_captures_spanning_moves_do_not_hide_a_sampled_jump(self):
         rows, inputs = sparse_motion()
         # Capture starts before the first move and the next spans the last.
@@ -160,12 +198,15 @@ class PointerTiming(unittest.TestCase):
             if kind == 'resize':
                 stream.append(source(2, 925_000_000, 760, 480))
             action = dict(id=name, kind=kind, captures=rows, injections=inputs)
-            images = [picture(row['rectangles'][str(desktop.SCENE)]) for row in (rows[1], rows[-1])]
+            # Capture missed the entire trajectory. A one-pixel adjustment
+            # at the requested destination cannot establish an intermediate.
+            rows[3]['rectangles'][str(desktop.SCENE)][0 if kind == 'drag' else 3] += 1
+            images = [picture(row['rectangles'][str(desktop.SCENE)]) for row in (rows[1], rows[3], rows[-1])]
             for target in ('vela', 'plasma'):
                 files = {}
                 for i, row in enumerate(rows):
                     filename = f'{target}-desktop-{name}-{i:02d}.png'
-                    raw = files[filename] = images[int(i >= 3)]
+                    raw = files[filename] = images[0 if i < 3 else 1 if i == 3 else 2]
                     digest = hashlib.sha256(raw).hexdigest()
                     row.update(reader(None, raw, digest), backend=measured(target).capture,
                                image_file=filename, image_sha256=digest)
@@ -446,7 +487,7 @@ class LoadWindows(unittest.TestCase):
                 with self.assertRaisesRegex(BenchError, 'drag:'):
                     desktop.load_evidence(rows, mode, self.actions(), 1001)
 
-    def test_samples_outside_the_action_cannot_supply_all_its_work(self):
+    def test_samples_outside_the_action_cannot_make_up_for_low_interior_work(self):
         for kind in ('cpu', 'gpu'):
             rows = load_rows(kind)
             actions = self.actions()
@@ -455,12 +496,12 @@ class LoadWindows(unittest.TestCase):
             for row in rows:
                 if row.get('sequence', 0) >= 16:
                     missed = min(row['sequence'] - 15, 2)
-                    row['chunks' if kind == 'cpu' else 'jobs'] -= missed * 100
-                    row[kind + '_time_ns'] -= missed * 450_000_000
-                    if kind == 'gpu' and row['sequence'] <= 17:
-                        row['last_submit_ns'] = 7_499_000_000
+                    # Preserve valid counter advances. Only 10 ms of work per
+                    # 500 ms interval falls inside the action.
+                    row['chunks' if kind == 'cpu' else 'jobs'] -= missed * 98
+                    row[kind + '_time_ns'] -= missed * 440_000_000
             if kind == 'gpu':
-                rows[-1].update(submitted=5800, completed=5800)
+                rows[-1].update(submitted=5804, completed=5804)
             desktop.observed_load_metrics(rows, kind, [7_450_000_000, 8_550_000_000], 1001,
                                           capture=True, method=desktop.SPEC_V7['version'])
             with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'drag:'):

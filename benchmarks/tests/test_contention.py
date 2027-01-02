@@ -124,6 +124,68 @@ class ContentionMetrics(unittest.TestCase):
         last = rows[-2]
         rows.insert(-1, dict(last, sequence=last['sequence'] + 1, monotonic_ns=30_050_000_000))
         self.assertTrue(contention.metrics(rows, 'gpu', window, 1001)['window_covered'])
+        self.assertTrue(contention.metrics(rows, 'gpu', window, 1001, interior=True)['window_covered'])
+
+    def test_inconsistent_pairs_cannot_qualify_a_drag_or_motion_by_averaging(self):
+        from test_desktop_v9 import LoadWindows
+        from vela_bench import desktop, measurements
+
+        actions = LoadWindows().actions()
+        sample = {'input': {'window_monotonic_ns': [10**9, 3*10**9]},
+                  'motion': {'window_monotonic_ns': [7*10**9, 9*10**9]}}
+        for kind in ('cpu', 'gpu'):
+            for fault in ('clock', 'time-stalled', 'count-stalled' if kind == 'cpu' else 'single-job'):
+                rows = load_rows(kind)
+                stream = [r for r in rows if r.get('sequence') and r.get('worker', 0) == 0]
+                before, during = stream[13:15]
+                clock = kind + '_time_ns'
+                if fault == 'clock':
+                    # 800 ms then 100 ms of work in two 500 ms intervals.
+                    during[clock] += 350_000_000
+                elif fault == 'time-stalled':
+                    for row in stream[14:]:
+                        row[clock] -= 450_000_000
+                elif fault == 'count-stalled':
+                    during['chunks'] = stream[15]['chunks'] = before['chunks']
+                else:
+                    # A single job submitted 1 ms ago cannot explain 450 ms.
+                    during['jobs'] = before['jobs'] + 1
+                with self.subTest(kind=kind, fault=fault):
+                    desktop.load_evidence(rows, kind, actions, 1001, method=desktop.SPEC_V7['version'])
+                    measurements.load_metrics(rows, kind, sample, 1001, method=measurements.SPEC_V4['version'])
+                    with self.assertRaisesRegex(BenchError, 'counter'):
+                        desktop.load_evidence(rows, kind, actions, 1001)
+                    with self.assertRaisesRegex(BenchError, 'counter'):
+                        measurements.load_metrics(rows, kind, sample, 1001)
+
+    def test_counter_clock_tolerance_is_bounded_per_sample(self):
+        for kind in ('cpu', 'gpu'):
+            rows = load_rows(kind)
+            row = next(r for r in rows if r.get('sequence') == 15)
+            window = [7_000_000_000, 9_000_000_000]
+            row[kind + '_time_ns'] += 51_000_000  # 501 ms in a 500 ms pair
+            with self.subTest(kind=kind):
+                contention.metrics(rows, kind, window, 1001, interior=True)
+                row[kind + '_time_ns'] += 1
+                with self.assertRaisesRegex(BenchError, 'counter'):
+                    contention.metrics(rows, kind, window, 1001, interior=True)
+
+    def test_only_the_final_gpu_sample_can_repeat_a_completed_work_counter(self):
+        for kind, sequence in (('cpu', 15), ('gpu', 15), ('cpu', 60)):
+            rows = load_rows(kind)
+            for row in rows:
+                if row.get('sequence', 0) >= sequence and not row.get('worker'):
+                    row['chunks' if kind == 'cpu' else 'jobs'] -= 100
+                    row[kind + '_time_ns'] -= 450_000_000
+                    if kind == 'gpu' and row['sequence'] == sequence:
+                        row['last_submit_ns'] -= 500_000_000
+            if kind == 'gpu':
+                rows[-1].update(submitted=5900, completed=5900)
+            window = [7_000_000_000, 9_000_000_000]
+            with self.subTest(kind=kind, sequence=sequence):
+                contention.metrics(rows, kind, window, 1001)
+                with self.assertRaisesRegex(BenchError, 'stalled'):
+                    contention.metrics(rows, kind, window, 1001, interior=True)
 
     def test_sustained_idle_interval_fails_even_when_the_aggregate_is_high(self):
         window = [1_000_000_000, 12_000_000_000]
