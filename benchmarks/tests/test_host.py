@@ -1327,6 +1327,93 @@ class HostOperations(unittest.TestCase):
         self.assertFalse(guard.get("stop_requested"))
         self.assertEqual(read_json(directory / "conditions-recovery.json")["attempts"], [rejected, passed])
 
+    def test_greeter_can_finish_exiting_during_freeze_recovery(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        path = directory / "state.json"
+        atomic_json(path, dict(read_json(path), conditions_snapshot={"fixture": "original"}))
+        rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+        run = self.host.run
+        states = iter(["deactivating", "inactive"])
+        exiting = False
+
+        def transition(argv, **kwargs):
+            nonlocal exiting
+            if argv[:2] == ["systemctl", "freeze"]:
+                exiting = True
+                self.host.manager_active = False
+                raise BenchError("unit stopping")
+            if exiting and argv == ["systemctl", "show", "sddm.service", "--property=ActiveState", "--value"]:
+                return SimpleNamespace(stdout=next(states, "inactive"))
+            return run(argv, **kwargs)
+
+        with (patch.object(self.host, "run", side_effect=transition),
+              patch("vela_bench.pilot.logind_sessions", return_value=[]),
+              patch("vela_bench.pilot.restore_conditions", side_effect=[rejected, {"status": "passed", "errors": []}])):
+            self.recover_without_fixture_io()
+        self.assertTrue(self.host.manager_active)
+        self.assertEqual(self.host.calls.count(["systemctl", "start", "display-manager.service"]), 2)
+        self.assertFalse(any(cmd[:2] == ["systemctl", "kill"] for cmd in self.host.calls))
+        state = read_json(path)
+        self.assertEqual(state["stage"], "done")
+        self.assertEqual(state["display_manager_quiescence"]["exit_before_freeze"]["state"], "inactive")
+
+    def test_early_failure_restores_login_only_after_release_and_a_fresh_seat_check(self):
+        record = self.setup_account()
+        directory = self.pilot_state()
+        run = self.host.run
+        override = self.layout.path("run/systemd/system/sddm.service.d/99-vela-benchmark-quiescence.conf")
+        for case in ("exited", "session", "reserved", "active", "deactivating", "state-error"):
+            attempt = directory / case
+            attempt.mkdir()
+            state = dict(read_json(directory / "state.json"), conditions_snapshot={})
+            rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+            sessions = []
+            self.host.manager_active = True
+            self.host.running = []
+            self.host.calls.clear()
+            state_read_failed = False
+
+            def operation(argv, **kwargs):
+                nonlocal state_read_failed
+                if case == "state-error":
+                    if argv[:2] == ["systemctl", "freeze"]:
+                        self.host.manager_active = False
+                        raise BenchError("primary freeze failure")
+                    if "--property=ActiveState" in argv and not self.host.manager_active and not state_read_failed:
+                        state_read_failed = True
+                        raise BenchError("state read failed")
+                    return run(argv, **kwargs)
+                if argv[0] == "busctl" and argv[-1] == "Conditions":
+                    self.host.manager_active = case == "active"
+                    raise BenchError("condition read failed")
+                if argv == ["systemctl", "daemon-reload"] and not override.exists():
+                    if case == "session":
+                        sessions.append({"Class": "user", "State": "opening", "Type": "wayland"})
+                    if case == "reserved":
+                        self.host.running = [77]
+                if case == "deactivating" and "--property=ActiveState" in argv:
+                    return SimpleNamespace(stdout="deactivating")
+                if argv[:2] == ["systemctl", "start"]:
+                    self.assertFalse(override.exists())
+                return run(argv, **kwargs)
+
+            with (self.subTest(case=case), patch.object(self.host, "run", side_effect=operation),
+                  patch("vela_bench.pilot.logind_sessions", return_value=sessions),
+                  patch("vela_bench.pilot.restore_conditions", return_value=rejected) as restore):
+                result = restore_hardware_conditions(self.host, self.layout, attempt, state, record)
+                self.assertEqual(result["status"], "failed")
+                if case == "state-error":
+                    self.assertIn("state read failed", str(result["errors"]))
+                    self.assertIn("primary freeze failure", str(result["errors"]))
+                else:
+                    self.assertIn("condition read failed", str(result["errors"]))
+                restore.assert_called_once()
+                self.assertEqual(self.host.calls.count(["systemctl", "start", "display-manager.service"]),
+                                 int(case in ("exited", "state-error")))
+                self.assertFalse(any(cmd[:2] == ["systemctl", "kill"] for cmd in self.host.calls))
+                self.assertEqual(state["display_manager_quiescence"]["status"], "released")
+
     def test_unconfirmed_freeze_requires_an_inactive_manager_and_safe_restart(self):
         record = self.setup_account()
         directory = self.pilot_state()
@@ -1420,6 +1507,134 @@ class HostOperations(unittest.TestCase):
         self.assertEqual(state["display_manager_quiescence"]["status"], "released")
         self.assertFalse(self.layout.path("run/systemd/system/sddm.service.d").exists())
 
+    def test_logind_replacement_during_frozen_inventory_blocks_stop(self):
+        record = self.setup_account()
+        directory = self.pilot_state()
+        run = self.host.run
+        for case in ("replaced", "added", "vanished", "unstable", "unreadable"):
+            attempt = directory / case
+            attempt.mkdir()
+            state = dict(read_json(directory / "state.json"), conditions_snapshot={})
+            rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+            self.host.manager_active = True
+            self.host.calls.clear()
+            seen = []
+
+            def operation(argv, **kwargs):
+                if argv[:2] == ["loginctl", "list-sessions"]:
+                    ids = []
+                    if self.host.manager_frozen:
+                        if case == "unstable":
+                            ids = [f"c{len(seen)+1}"]
+                        elif not seen or case == "unreadable":
+                            ids = ["c1"]
+                        elif case == "added":
+                            ids = ["c1", "c2"]
+                        elif case != "vanished":
+                            ids = ["c2"]
+                    return SimpleNamespace(stdout=json.dumps([{"session": name} for name in ids]))
+                if argv[:2] == ["loginctl", "show-session"]:
+                    seen.append(argv[2])
+                    self.assertLessEqual(len(seen), 4)
+                    if argv[2] == "c1" and case != "added":
+                        return SimpleNamespace(returncode=1, stdout="", stderr="missing session")
+                    kind = "user" if argv[2] == "c2" and case != "unstable" else "greeter"
+                    return SimpleNamespace(returncode=0, stdout=f"Id={argv[2]}\nClass={kind}\nState=opening\nActive=no\nType=wayland\n")
+                return run(argv, **kwargs)
+
+            with (self.subTest(case=case), patch.object(self.host, "run", side_effect=operation),
+                  patch("vela_bench.pilot.restore_conditions", side_effect=[rejected, {"status": "passed", "errors": []}])):
+                result = restore_hardware_conditions(self.host, self.layout, attempt, state, record)
+                self.assertFalse(self.host.manager_frozen)
+                self.assertTrue(self.host.manager_active)
+                self.assertEqual(result["status"], "passed" if case == "vanished" else "failed")
+                self.assertEqual(["systemctl", "stop", "display-manager.service"] in self.host.calls, case == "vanished")
+                self.assertEqual(any(cmd[:2] == ["systemctl", "kill"] for cmd in self.host.calls), case == "vanished")
+                if case in ("replaced", "added"):
+                    self.assertIn("c2", str(result["errors"]))
+                if case == "unreadable":
+                    self.assertIn("missing session", str(result["errors"]))
+
+    def test_opening_session_after_stop_blocks_the_fallback_start(self):
+        record = self.setup_account()
+        directory = self.pilot_state()
+        run = self.host.run
+        for error in (None, BenchError("scope stop failed")):
+            attempt = directory / ("release" if error is None else "failure")
+            attempt.mkdir()
+            state = dict(read_json(directory / "state.json"), conditions_snapshot={})
+            rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+            sessions = []
+            self.host.manager_active = True
+            self.host.calls.clear()
+
+            def operation(argv, **kwargs):
+                if argv == ["systemctl", "daemon-reload"] and not self.host.manager_active:
+                    sessions.append({"Id": "c6", "Class": "user", "State": "opening", "Type": "wayland"})
+                return run(argv, **kwargs)
+
+            def inventory(_host):
+                # The refusal must hold even if a retry would miss c6.
+                return [sessions.pop()] if sessions else []
+
+            with (self.subTest(error=error), patch.object(self.host, "run", side_effect=operation),
+                  patch("vela_bench.pilot.logind_sessions", side_effect=inventory),
+                  patch("vela_bench.pilot.stop_greeter_manager", side_effect=error),
+                  patch("vela_bench.pilot.restore_conditions", return_value=rejected)):
+                result = restore_hardware_conditions(self.host, self.layout, attempt, state, record)
+                self.assertEqual(result["status"], "failed")
+                self.assertIn("c6", str(result["errors"]))
+                self.assertIn(["systemctl", "stop", "display-manager.service"], self.host.calls)
+                self.assertNotIn(["systemctl", "start", "display-manager.service"], self.host.calls)
+                self.assertEqual(state["display_manager_quiescence"]["status"], "released")
+
+    def test_short_lived_reserved_process_after_release_blocks_the_fallback_start(self):
+        record = self.setup_account()
+        directory = self.pilot_state()
+        state = dict(read_json(directory / "state.json"), conditions_snapshot={})
+        rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+        self.host.manager_active = True
+        processes = [77]
+
+        def pids(uid):
+            guard = state.get("display_manager_quiescence", {})
+            if uid == record["uid"] and guard.get("status") == "released" and processes:
+                # A second check would find an idle account and mask the refusal.
+                return [processes.pop()]
+            return []
+
+        with (patch.object(self.host, "pids", side_effect=pids),
+              patch("vela_bench.pilot.logind_sessions", return_value=[]),
+              patch("vela_bench.pilot.restore_conditions", return_value=rejected)):
+            result = restore_hardware_conditions(self.host, self.layout, directory, state, record)
+        self.assertIn("reserved UID", str(result["errors"]))
+        self.assertIn(["systemctl", "stop", "display-manager.service"], self.host.calls)
+        self.assertNotIn(["systemctl", "start", "display-manager.service"], self.host.calls)
+
+    def test_session_detected_while_releasing_greeter_cannot_be_forgotten_by_fallback(self):
+        record = self.setup_account()
+        directory = self.pilot_state()
+        greeter = {"account": "sddm", "uid": 300, "gid": 300}
+        account = SimpleNamespace(pw_name="sddm", pw_uid=300, pw_gid=300)
+        state = dict(read_json(directory / "state.json"), conditions_snapshot={"greeter": greeter})
+        rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+        self.host.manager_active = True
+        stop = ["systemctl", "stop", "display-manager.service"]
+        login = [{"Id": "c6", "Class": "user", "State": "opening", "Type": "wayland"}]
+
+        def inventory(_host):
+            return [login.pop()] if stop in self.host.calls and login else []
+
+        with (patch("vela_bench.pilot.pwd.getpwnam", return_value=account),
+              patch("vela_bench.pilot.pwd.getpwuid", return_value=account),
+              patch("vela_bench.pilot.logind_sessions", side_effect=inventory),
+              patch("vela_bench.pilot.restore_conditions", return_value=rejected)):
+            result = restore_hardware_conditions(self.host, self.layout, directory, state, record)
+        self.assertIn("c6", str(result["errors"]))
+        self.assertIn(stop, self.host.calls)
+        self.assertNotIn(["systemctl", "start", "display-manager.service"], self.host.calls)
+        self.assertEqual(state["display_manager_quiescence"]["status"], "released")
+
     def test_partial_session_details_during_restart_thaw_without_stopping_the_greeter(self):
         record = self.setup_account()
         directory = self.pilot_state()
@@ -1511,6 +1726,36 @@ class HostOperations(unittest.TestCase):
         evidence = read_json(directory / "conditions-recovery.json")
         self.assertEqual(evidence["display_manager_fallback"], "started")
         self.assertIn("release refused", evidence["restart_error"])
+
+    def test_persistent_release_failure_keeps_stop_error_and_both_reload_errors(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        path = directory / "state.json"
+        atomic_json(path, dict(read_json(path), conditions_snapshot={"fixture": "original"}))
+        rejected = {"status": "failed", "errors": ["no outputs"], "output_restart_eligible": True}
+        run = self.host.run
+        failures = iter(["first reload", "second reload"])
+
+        def operation(argv, **kwargs):
+            if argv == ["systemctl", "daemon-reload"] and ["systemctl", "stop", "display-manager.service"] in self.host.calls:
+                raise BenchError(next(failures))
+            return run(argv, **kwargs)
+
+        with (patch.object(self.host, "run", side_effect=operation),
+              patch("vela_bench.pilot.logind_sessions", return_value=[]),
+              patch("vela_bench.pilot.restore_conditions", return_value=rejected),
+              patch("vela_bench.pilot.stop_greeter_manager", side_effect=BenchError("scope stop failed")),
+              self.assertRaises(BenchError)):
+            self.recover_without_fixture_io()
+        state = read_json(path)
+        self.assertEqual(state["stage"], "cleanup-failed")
+        for error in ("scope stop failed", "first reload", "second reload"):
+            self.assertIn(error, str(state["cleanup_errors"]))
+        evidence = read_json(directory / "conditions-recovery.json")
+        self.assertEqual(evidence["restart_error"], "scope stop failed")
+        self.assertIn("second reload", str(evidence["attempts"][0]["errors"]))
+        self.assertNotIn("display_manager_fallback", evidence)
+        self.assertEqual(self.host.calls.count(["systemctl", "start", "display-manager.service"]), 1)
 
     def test_restart_withholds_fallback_if_override_changes_during_stop(self):
         record = self.setup_account()

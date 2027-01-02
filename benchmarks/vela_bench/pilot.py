@@ -69,23 +69,37 @@ def _session_ids(host):
     return [str(row["session"]) for row in rows]
 
 
-def logind_sessions(host):
-    result = []
-    for name in _session_ids(host):
-        show = ["loginctl", "show-session", name, "--all", "--no-pager"]
-        reply = host.run(show, check=False)
-        if reply.returncode:
-            # Sessions can close between list-sessions and show-session
-            # (notably greeter scopes right after DM stop). Skip only if gone.
-            if name in _session_ids(host):
-                raise HostOperationError(show, reply.returncode, reply.stdout, reply.stderr)
-            continue
-        session = properties(reply.stdout)
-        if (session.get("Id") != name or session.get("Active") not in ("yes", "no")
-                or not all(session.get(key) for key in ("Class", "State", "Type"))):
-            raise BenchError("Incomplete or inconsistent logind session details")
-        result.append(session)
-    return result
+def logind_sessions(host, *, stable=True):
+    names = _session_ids(host)
+    for _ in range(3):
+        result = []
+        for name in names:
+            show = ["loginctl", "show-session", name, "--all", "--no-pager"]
+            reply = host.run(show, check=False)
+            if reply.returncode:
+                # A greeter can disappear while a personal session opens.
+                # Rebuild the entire inventory, including any new IDs.
+                names = _session_ids(host)
+                if name in names:
+                    raise HostOperationError(show, reply.returncode, reply.stdout, reply.stderr)
+                break
+            session = properties(reply.stdout)
+            if (session.get("Id") != name or session.get("Active") not in ("yes", "no")
+                    or not all(session.get(key) for key in ("Class", "State", "Type"))):
+                raise BenchError("Incomplete or inconsistent logind session details")
+            result.append(session)
+        else:
+            if not stable:
+                return result
+            current = _session_ids(host)
+            if set(current) == set(names):
+                return result
+            names = current
+    raise BenchError("Logind session inventory did not stabilize")
+
+
+class _GraphicalSessionPresent(BenchError):
+    """A positive seat refusal must survive cleanup and prevent a fallback start."""
 
 
 def require_no_graphical_sessions(sessions_, *, after_authorization=False):
@@ -104,7 +118,7 @@ def require_no_graphical_sessions(sessions_, *, after_authorization=False):
                    for session in blocked]
         reason = ("A graphical user session appeared after authorization" if after_authorization
                   else "A graphical user session is still open; P0 refuses to terminate personal desktops")
-        raise BenchError(f"{reason}. Blocking sessions: {json.dumps(details, ensure_ascii=True)}")
+        raise _GraphicalSessionPresent(f"{reason}. Blocking sessions: {json.dumps(details, ensure_ascii=True)}")
 
 
 def tty_preconditions(host, fd=0):
@@ -749,7 +763,9 @@ def _suite_identity(host, state, uid, session, manager, proc, *, final=False):
 def verify_session(host, record, state, layout=Layout(), *, final=False):
     fixture = fixture_path(state)
     uid = record["uid"]
-    session, managers = select_login_session(logind_sessions(host), uid)
+    # This frequent workload check only identifies the reserved session.
+    # Takeover and recovery require a stable inventory of the entire seat.
+    session, managers = select_login_session(logind_sessions(host, stable=False), uid)
     for key, value in {"Active": "yes", "Remote": "no", "Type": "wayland", "Class": "user", "Seat": "seat0",
                        "VTNr": str(state["target_vt"])}.items():
         if session.get(key) != value:
@@ -1413,6 +1429,15 @@ def stop_greeter_manager(host, directory, state, layout):
     atomic_json(directory / 'greeter-user-release.json', evidence)
 
 
+def _manager_exit_state(host, unit):
+    """Allow an in-flight stop to settle without acting on a transitional state."""
+    for attempt in range(6):
+        active = host.run(['systemctl', 'show', unit, '--property=ActiveState', '--value'], timeout=5).stdout.strip()
+        if active != 'deactivating' or attempt == 5:
+            return active
+        time.sleep(.1)
+
+
 def quiesce_display_manager(host, directory, state, layout, *, restarting=False):
     """Freeze authentication before the final session check and DM teardown.
 
@@ -1477,7 +1502,10 @@ def quiesce_display_manager(host, directory, state, layout, *, restarting=False)
         # inhibitor without signalling a replacement or claiming a clean stop.
         if not restarting:
             raise
-        active = host.run(['systemctl', 'show', unit, '--property=ActiveState', '--value'], timeout=5).stdout.strip()
+        try:
+            active = _manager_exit_state(host, unit)
+        except (BenchError, OSError) as error:
+            raise BenchError(f"{exc}. Cannot verify display-manager exit: {error}") from error
         if active not in ('inactive', 'failed'):
             raise
         guard['exit_before_freeze'] = {'state': active, 'error': str(exc)}
@@ -1664,7 +1692,7 @@ def restore_hardware_conditions(host, layout, directory, state, record):
         if host.pids(record["uid"]) or layout.path(f"run/user/{record['uid']}").exists():
             raise BenchError("Greeter restart withheld: reserved UID still has processes/runtime state")
 
-    stop_requested = exited = start_attempted = False
+    fallback_guard = None
     try:
         require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
         require_reserved_uid_stopped()
@@ -1674,19 +1702,32 @@ def restore_hardware_conditions(host, layout, directory, state, record):
         evidence["greeter_restart"] = True
         atomic_json(path, evidence)
         previous = state.get("display_manager_quiescence")
+        quiescence_failed = False
         try:
             quiesce_display_manager(host, directory, state, layout, restarting=True)
+        except (BenchError, OSError):
+            quiescence_failed = True
+            raise
         finally:
             guard = state.get("display_manager_quiescence")
             if guard is not previous:
                 # Never leave login frozen when an opening session makes the
                 # restart ineligible. Release the override before any fallback.
-                _release_for_recovery(host, directory, state, layout)
-                stop_requested = guard.get("stop_requested", False)
-                exited = "exit_before_freeze" in guard
-        require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+                try:
+                    _release_for_recovery(host, directory, state, layout)
+                except (BenchError, OSError) as release:
+                    if not quiescence_failed:
+                        raise
+                    # Preserve the pending stop error and withhold fallback.
+                    first["errors"].append(f"Display-manager release failed: {release}")
+                else:
+                    fallback_guard = guard
+        occupants = logind_sessions(host)
+        # A positive refusal from either check is final for this attempt.
+        # A fallback must never bypass it or retry a failed start.
+        fallback_guard = None
+        require_no_graphical_sessions(occupants, after_authorization=True)
         require_reserved_uid_stopped()
-        start_attempted = True
         restore_display_manager(host, directory, state)
         # Resolve the new greeter's credentials/socket and all physical modes
         # afresh. Do not reuse the old process environment or backend mode IDs.
@@ -1696,14 +1737,27 @@ def restore_hardware_conditions(host, layout, directory, state, record):
     except (BenchError, OSError) as exc:
         evidence["restart_error"] = str(exc)
         first["errors"].append("Output greeter recovery: " + str(exc))
-        if (stop_requested or exited) and not start_attempted:
+        if fallback_guard is not None and not isinstance(exc, _GraphicalSessionPresent):
             # A refused/failed greeter release must not leave an initially
             # active login manager off. This does not qualify restoration.
             try:
-                # If the service exited on its own we never froze login.
-                # Recheck the seat after releasing the start inhibitor.
-                if exited:
-                    require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+                if not fallback_guard.get("stop_requested"):
+                    # The manager can exit anywhere after Restart=no, even
+                    # before freeze or while we release the override. Never
+                    # signal or start a service we cannot confirm has exited.
+                    active = _manager_exit_state(host, fallback_guard["unit"])
+                    if active not in ("inactive", "failed"):
+                        return first
+                try:
+                    occupants = logind_sessions(host)
+                except (BenchError, OSError):
+                    # Preserve the last-resort login start if logind became
+                    # unreadable after our own stop. A spontaneous exit
+                    # still requires a positively verified empty seat.
+                    if not fallback_guard.get("stop_requested"):
+                        raise
+                else:
+                    require_no_graphical_sessions(occupants, after_authorization=True)
                 require_reserved_uid_stopped()
                 restore_display_manager(host, directory, state)
                 evidence['display_manager_fallback'] = 'started'

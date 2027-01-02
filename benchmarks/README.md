@@ -1100,6 +1100,9 @@ automatic restart and adds a required missing-path condition to inhibit fresh
 start jobs. It verifies the typed D-Bus `Conditions` property: `systemctl show`
 can print `Conditions=[unprintable]` even when the condition is loaded. It then
 freezes authentication and checks logind again, including sessions still opening.
+If the session list changes while the worker reads it, the worker discards
+the partial inventory and tries again. After three inconsistent inventories
+it releases the guard and refuses to stop the login manager.
 It queues SIGSTOP before thawing systemd, kills only that verified greeter cgroup
 and stops its unit. The owned runtime mask is loaded after the unit is stopped,
 keeping the active unit resolvable throughout thaw and teardown.
@@ -1120,14 +1123,19 @@ and input-guard release.
 During the single output recovery restart, a greeter may exit after automatic
 restart is disabled but before the freeze succeeds. Recovery requires systemd
 to confirm an inactive or failed unit before it releases the greeter scopes.
+If systemd reports a stop in progress, the pilot checks again up to five
+times at 100 ms intervals. It never treats a transitional state as stopped.
 It removes the owned inhibitor and checks for new graphical sessions and
 reserved-user processes or runtime state before attempting to restore login.
 This exception applies only to recovery. Takeover still requires a verified freeze.
 
-If output recovery has stopped the login manager and greeter release then fails,
-it still attempts to start the initially active login manager. Hardware recovery
-remains failed and the campaign stops; a working login service alone never
-qualifies restoration or permits the next block.
+If the manager exits during setup of the inhibitor, recovery rechecks its
+state after releasing the override. A fallback can restore login only after
+the owned guard has been released. An opening graphical session or a live
+benchmark account blocks the start. If logind itself becomes unreadable,
+only an explicit stop by the pilot permits a last-resort login start.
+The pilot keeps the original failure and any errors releasing the guard.
+Hardware recovery remains failed and the campaign stops even if login returns.
 
 Input acquisition is journaled before any evdev node can be opened. Recovery
 writes an explicit no-acquisition receipt when takeover fails before that point,
