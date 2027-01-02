@@ -538,7 +538,7 @@ class Controller:
                 return action
             except BaseException as exc:
                 action['source_streams']={role:list(rows) for role,rows in self.streams.items()}
-                action['error']=str(exc)
+                action['error']=desktop_base.observation_error(exc)
                 raise
             finally:
                 self.active_injections=None
@@ -863,7 +863,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         desktop_base.check_input_sequence(result['actions'])
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
-        result['failures'].append(str(exc))
+        result['failures'].append(desktop_base.observation_error(exc))
     finally:
         if c:
             try:

@@ -669,7 +669,9 @@ checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
 V9 schedules pointer steps independently of capture and verifies each load
-during the individual action. V7 follows native Qt events and waits for the first client flush. V6 added
+during the individual action. When capture misses the trajectory,
+[verified endpoints can establish displacement without timing](desktop-observation.md#when-capture-misses-the-trajectory).
+V7 follows native Qt events and waits for the first client flush. V6 added
 launcher focus checks and scene continuity during observed loads.
 V5 validates scene corners with a per-channel tolerance and restricts
 workspace cleanup to identified additions. Vela uses a pair in its disposable
@@ -727,10 +729,11 @@ backend is silently selected.
 The motion block uses a native Wayland 640×360 frameless scene with a fixed
 drag strip below its identity marker. A persistent kernel uinput keyboard/absolute pointer presses the
 strip, requests the standard system move, traverses a bounded path and
-releases. Captures must identify the same marker at three or more positions
-and establish at least 80 physical pixels of final displacement. The report
-records positions and observed spacing, not missed refreshes, easing quality
-or frame-by-frame regularity. A missing/rejected move is a failed scenario.
+releases. The same marker must move at least 80 physical pixels and settle
+at the requested destination. Timing requires three or more distinct
+positions. If the captures leave the trajectory unresolved, v9 can accept
+the verified endpoints alone. It then omits response and stability times,
+pauses and repeat counts. A missing or rejected move fails the scenario.
 
 The only capture routes are Vela's calibrated ext-image-copy-capture path and
 Plasma's calibrated KWin ScreenShot2 path. PNGs, request/receipt timestamps,

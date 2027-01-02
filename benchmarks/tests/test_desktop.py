@@ -401,6 +401,39 @@ class DesktopObservation(unittest.TestCase):
         self.assertIn('show timed out', action['cleanup_error'])
         self.assertEqual(len(action['captures']), 12)
 
+    def test_base_and_extended_drag_save_both_capture_and_release_errors(self):
+        from vela_bench import desktop_base
+        from vela_bench.archive import read_json
+
+        script = FAKE_DESKTOP.replace("'markers':", "'rectangles':{str(0x715000):[16,16,640,360]},'markers':")
+        pulse = desktop_base.DesktopInput.pulse
+        for phase in (None, 'slow-apps'):
+            pressed = False
+
+            def inject(stream, command, *args, **kwargs):
+                nonlocal pressed
+                if command == 'up':
+                    raise BenchError('release unavailable')
+                receipt = pulse(stream, command, *args, **kwargs)
+                if command == 'down':
+                    pressed = True
+                return receipt
+
+            def health():
+                if pressed:
+                    raise BenchError('capture interrupted')
+
+            with (self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp,
+                  patch(__name__ + '.FAKE_DESKTOP', script), patch.object(desktop.Controller, 'start'),
+                  patch.object(desktop.Controller, 'simple'), patch.object(desktop_base.DesktopInput, 'pulse', inject)):
+                self.run_fake_base(Path(tmp), health=health, phase=phase)
+                saved = read_json(Path(tmp) / 'vela-desktop.json')
+                self.assertEqual(saved['status'], 'failed')
+                self.assertEqual(saved['uinput_cleanup'], 'passed')
+                expected = ['capture interrupted', 'Pointer release failed: release unavailable']
+                self.assertEqual(saved['actions'][0]['error'].splitlines(), expected)
+                self.assertEqual(saved['failures'][0].splitlines(), expected)
+
     def test_a_child_that_outlives_kill_does_not_stop_the_rest_of_cleanup(self):
         import subprocess
         from vela_bench.archive import read_json

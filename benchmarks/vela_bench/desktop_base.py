@@ -318,6 +318,11 @@ def pointer_motion(pulse, path, *, accepted=None):
             failure.add_note(f'Pointer release failed: {release}')
 
 
+def observation_error(exc):
+    """Include cleanup notes in JSON, which has no exception traceback."""
+    return '\n'.join((str(exc), *getattr(exc, '__notes__', ())))
+
+
 def capture_samples(receive, rows, action, pointer):
     """Collect two baseline images before starting the action."""
     receive(0)
@@ -582,7 +587,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
-                observation['error'] = str(exc)
+                observation['error'] = observation_error(exc)
                 raise
             finally:
                 active_injections = None
@@ -591,7 +596,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             validate_frames(rows,target,profile,directory,stem)
             observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
-            observation['error'] = str(exc)
+            observation['error'] = observation_error(exc)
             raise
         return rows
     def one(command): return lambda i,rows: pulse(command) if i==1 else None
@@ -648,7 +653,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
         check_input_sequence(result['actions'], result.get('launch_actions', ()))
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
-        result['failures'].append(str(exc))
+        result['failures'].append(observation_error(exc))
     finally:
         quit_keyboard(keyboard)
         result['failures'].extend(cleanup_steps(('Keyboard stop',lambda: stop_process(keyboard)),
