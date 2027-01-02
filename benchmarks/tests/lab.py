@@ -214,7 +214,7 @@ def audit_case(block, directory, binaries, *, identities=None):
     if track == "client":
         import private_p2
         saved = private_p2.audit(directory)
-        if (saved["target"] != target or saved["workload"] != phase
+        if (saved["target"] != target or saved["workload"] != phase or saved["method"] != block["workload"]
                 or saved["vela_sync_test"] is not block["vela_sync_test"]):
             raise BenchError("Private P2 workload or runtime mismatch")
         result = read_json(directory / phase / f"{target}-measurements.json")
@@ -423,7 +423,9 @@ def run(output, plan, build):
     finished = {r["id"] for r in completed}
     if len(finished) == len(plan["blocks"]) and any(
             not row["result"].get("primary_complete", True) for row in completed):
-        raise BenchError("No retryable blocks. Check unsupported capabilities and start a new private campaign")
+        # A crash can separate the last durable checkpoint from summary/report
+        # publication. Rebuild below without repeating an unsupported workload.
+        print("No retryable blocks. Check unsupported capabilities and start a new private campaign", file=sys.stderr)
     failures = failed_records(output, plan, completed)
     journal = output / "events.jsonl"
     for i, block in enumerate(plan["blocks"], 1):

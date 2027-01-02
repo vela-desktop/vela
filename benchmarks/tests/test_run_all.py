@@ -4,6 +4,7 @@
 import contextlib
 import io
 import json
+import signal
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -160,6 +161,36 @@ class RunAll(unittest.TestCase):
         self.stage('cleanup-failed')
         self.assertEqual(self.invoke('--yes'), 0)
         self.assertEqual(self.lifecycle, ['update', 'recover', 'campaign'])
+
+    def test_ctrl_c_during_recovery_finishes_cleanup_and_cancels_the_authorized_run(self):
+        original = signal.getsignal(signal.SIGINT)
+        finished = []
+
+        def interrupt(command, **options):
+            self.assertEqual(command[-1], "recover")
+            signal.raise_signal(signal.SIGINT)
+            signal.raise_signal(signal.SIGINT)
+            status = self.call(command, **options)
+            finished.append(status)
+            return status
+
+        for stage, status, published, expected in (("restoring", 0, True, 130),
+                                                   ("cleanup-failed", 0, True, 130),
+                                                   ("restoring", 2, False, 2),
+                                                   ("restoring", 0, False, 2)):
+            self.lifecycle.clear()
+            self.preflight.reset_mock()
+            finished.clear()
+            self.stage(stage)
+            self.recovery_status = status
+            self.publish_recovery = published
+            with self.subTest(stage=stage, status=status, published=published), \
+                    patch("vela_bench.cli.subprocess.call", side_effect=interrupt):
+                self.assertEqual(self.invoke("--yes"), expected)
+                self.assertEqual(finished, [status])
+                self.assertEqual(self.lifecycle, ["update", "recover"] if stage == "cleanup-failed" else ["recover"])
+                self.assertEqual(signal.getsignal(signal.SIGINT), original)
+                self.preflight.assert_not_called()
 
     def test_cleanup_failure_with_a_residual_uid_is_recovered_before_refresh(self):
         self.stage('cleanup-failed')

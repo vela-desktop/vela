@@ -283,6 +283,17 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
     return data
 
 
+def _call_launcher(command, *, stdout=None, on_interrupt=None):
+    # The foreground terminal sends Ctrl+C to the whole process group.
+    # The exec'd helper handles it and supervises restoration. A simultaneous
+    # KeyboardInterrupt in subprocess.call would prematurely kill that helper.
+    previous = signal.signal(signal.SIGINT, on_interrupt or (lambda *_: None))
+    try:
+        return subprocess.call(command, env=SAFE_ENV, stdout=stdout)  # NOSONAR S8705: fixed launcher/parser, shell-free local CLI.
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exercise=False, with_result=False):
     require_root()
     helper = Layout().helper
@@ -312,14 +323,7 @@ def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exerci
         print(f"Offline results will be exported under {args.output}.", file=sys.stderr, flush=True)
     # The installed parser revalidates fixed selections; no shell or agent RPC.
     as_json = getattr(args, 'json', False)
-    # The foreground terminal sends Ctrl+C to the whole process group.
-    # The exec'd helper handles it and supervises restoration. A simultaneous
-    # KeyboardInterrupt in subprocess.call would prematurely kill that helper.
-    previous = signal.signal(signal.SIGINT, lambda *_: None)
-    try:
-        status = subprocess.call(command, env=SAFE_ENV, stdout=sys.stderr if as_json else None)  # NOSONAR S8705: explicit local administrator invocation.
-    finally:
-        signal.signal(signal.SIGINT, previous)
+    status = _call_launcher(command, stdout=sys.stderr if as_json else None)
     result = None
     if status in (0, 1, 130):
         try:
@@ -363,10 +367,21 @@ def _recover_pilot(layout, previous):
     # The installed command independently checks worker state, graphical
     # sessions and the exclusive control lock.
     trusted(layout.helper)
-    status = subprocess.call(["/usr/bin/python3", "-I", str(layout.helper), "recover"], env=SAFE_ENV)
-    if not status and (state_directory(layout) != previous or _pilot_stage(previous) not in TERMINAL):
+    # The helper ignores Ctrl+C during restoration. Remember the request in
+    # this parent so it cannot launch a fresh campaign after cleanup returns.
+    interrupted = False
+
+    def cancel_after_recovery(*_):
+        nonlocal interrupted
+        interrupted = True
+
+    status = _call_launcher(["/usr/bin/python3", "-I", str(layout.helper), "recover"],
+                            on_interrupt=cancel_after_recovery)
+    if status:
+        return status
+    if state_directory(layout) != previous or _pilot_stage(previous) not in TERMINAL:
         raise BenchError("The previous pilot did not finish restoration")
-    return status
+    return 130 if interrupted else 0
 
 
 def _prepare_launcher(host, layout):
@@ -495,6 +510,20 @@ def live_checkpoint(args):
         return 0
     if args.command == "status":
         data = running_progress(layout, run_id) or latest(layout, run_id=run_id)
+        if data["stage"] == "orphaned":
+            try:
+                require_workers_stopped(Host())
+            except (BenchError, OSError):
+                data.update(workers_stopped=False, action="Wait for supervised cleanup and check status again")
+            else:
+                data.update(workers_stopped=True, action="Verify the seat is available before resuming")
+                if (layout.base / "active.json").exists():
+                    state = read_json(state_directory(layout) / "state.json")
+                    if state.get("campaign_run_id") == run_id and state.get("stage") not in TERMINAL:
+                        data["action"] = "Run recover before resuming"
+            print(json.dumps(data, indent=2) if args.json else
+                  f"{run_id} · orphaned · coordinator exited. {data['action']}.")
+            return 1
         if args.json:
             print(json.dumps(data, indent=2))
         elif data.get("provisional"):
@@ -631,7 +660,7 @@ def main(argv=None):
                     command.append("--calibrate")
                 if args.vela_sync_test:
                     command.append('--vela-sync-test')
-            status = subprocess.call(command, env=SAFE_ENV)  # NOSONAR S8705: fixed launcher/parser, shell-free local CLI.
+            status = _call_launcher(command)
             if args.command == "session-test" and status in (0, 1):
                 try:
                     export_latest_pilot(helper, args.output)

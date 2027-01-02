@@ -20,6 +20,85 @@ def recordings(*shares):
 
 
 class Findings(unittest.TestCase):
+    def test_idle_uses_rates_but_an_animation_keeps_completed_work_visible(self):
+        from vela_bench.presentation import comparison_html
+
+        def capture(seconds, presented):
+            def populate(blocks):
+                for block in blocks:
+                    scenes = block["audit"]["measurements"]["scenarios"]
+                    idle = scenes["idle"]["resources"]
+                    idle.update(elapsed_seconds=seconds, cpu_seconds=seconds / 100, cpu_percent_one_logical_cpu=1,
+                                collector_cpu_seconds=seconds / 50, collector_children_cpu_seconds=seconds / 25,
+                                idle_control_cpu_seconds=seconds / 20, collector_transport_cpu_seconds_observed=seconds / 10)
+                    idle["energy"]["system-energy"] = dict(status="valid", source="BAT0",
+                        method="power_now-trapezoid", energy_j=seconds * 10, mean_power_w=10)
+                    idle["energy"]["component-energy"] = dict(status="valid", domains={
+                        "zone0": dict(status="valid", name="chip", energy_j=seconds * 5, mean_power_w=5)})
+                    elapsed = 30 if presented == 1800 else 40
+                    scenes["active-animation"]["resources"].update(elapsed_seconds=elapsed, cpu_seconds=1.8,
+                        cpu_percent_one_logical_cpu=180 / elapsed, workload=dict(submitted=1800,
+                        presented=presented, discarded=1800-presented))
+            return archive("overhead", targets=("vela",), change=populate, fast=False)
+
+        first, second = capture(30.66, 1800), capture(31.02, 900)
+        comparison = compare(first, second)
+        metrics = comparison["targets"]["vela"]["metrics"]
+        idle = {r["metric"]: r["right_minus_left"] for r in metrics if r["scenario"] == "idle"}
+        totals = {"cpu_seconds", "collector_cpu_seconds", "collector_children_cpu_seconds",
+                  "idle_control_cpu_seconds", "collector_transport_cpu_seconds_observed"}
+        self.assertTrue(totals <= {r["metric"] for r in first["series"] if r["scenario"] == "idle"})
+        self.assertTrue(totals.isdisjoint(idle))
+        self.assertFalse(any(key.endswith("/energy_j") for key in idle))
+        self.assertEqual([delta for key, delta in idle.items() if key.endswith("/mean_power_w")], [0, 0])
+        self.assertEqual(idle["cpu_percent_one_logical_cpu"], 0)
+        rows = {group["metric"]: group["rows"] for group in release_changes(metrics)[0]}
+        self.assertEqual(set(rows), {"cpu_percent_one_logical_cpu", "cpu_ms_per_presented_frame",
+                                     "workload/presented", "workload/discarded", "elapsed_seconds"})
+        self.assertEqual(rows["cpu_ms_per_presented_frame"][0]["right_minus_left"], 1)
+        self.assertEqual(rows["cpu_percent_one_logical_cpu"][0]["right_minus_left"], -1.5)
+        self.assertEqual(rows["workload/presented"][0]["right_minus_left"], -900)
+        html = comparison_html(comparison)
+        for label in ("CPU (ms/presented frame)", "Window (s)", "CPU (s)", "Presented", "Discarded"):
+            self.assertIn(label, html)
+
+    def test_paired_view_filters_idle_collector_totals_even_from_historical_differences(self):
+        from vela_bench import report, series
+
+        def collect(blocks):
+            for block in blocks:
+                idle = block["audit"]["measurements"]["scenarios"]["idle"]["resources"]
+                seconds = 30 if block["target"] == "plasma" else 32
+                idle.update(elapsed_seconds=seconds, collector_cpu_seconds=seconds / 50)
+
+        data = archive("overhead", change=collect)
+        def totals(rows):
+            return [r for r in rows if r["scenario"] == "idle" and r["metric"] == "collector_cpu_seconds"]
+        self.assertFalse(totals(data["desktop_comparison"]["differences"]))
+        old, _ = series.contrasts(data["series"], data["series"], "plasma", "vela", 1, legacy_idle_totals=True)
+        self.assertTrue(totals(old))
+        data["desktop_comparison"]["differences"] = old
+        self.assertFalse(totals(report.desktop_differences(data)))
+
+    def test_animation_cost_uses_each_block_before_aggregation_including_legacy_views(self):
+        from vela_bench import platform_workloads, report, series
+        from test_suite import fixture
+        _, blocks = fixture(phases=["overhead"], fast=False)
+        for block in blocks:
+            data = block["audit"]["measurements"]["scenarios"]["active-animation"]["resources"]
+            cpu, presented = [(1.8, 1800), (1.8, 900), (1.5, 1500)][block["repetition"] - 1]
+            data.update(cpu_seconds=cpu, workload=dict(presented=presented))
+        for spec in (platform_workloads.SPEC, platform_workloads.SPEC_V10):
+            for block in blocks:
+                block["workload"] = block["audit"]["measurements"]["method"] = spec["version"]
+            raw = series.statistics_by_block(blocks)
+            metric = "cpu_ms_per_presented_frame"
+            self.assertEqual(any(row["metric"] == metric for row in raw), spec == platform_workloads.SPEC)
+            data = dict(blocks=blocks, series=raw)
+            costs = [row for row in report.measured_series(data) if row["metric"] == metric]
+            self.assertEqual([row["median"] for row in costs], [1, 1])
+            self.assertEqual([sample["value"] for sample in costs[0]["blocks"]], [1, 2, 1])
+
     def test_order_requires_disjoint_observed_ranges_including_all_repetitions(self):
         def change(blocks):
             for block in blocks:
@@ -217,6 +296,21 @@ class Findings(unittest.TestCase):
         self.assertNotIn("window edge.", text)
         self.assertIn("does not establish a scaling error", text)
 
+    def test_presentation_fraction_is_an_outcome_even_when_counts_are_bookkeeping(self):
+        def losses(blocks):
+            for block in blocks:
+                if block["track"] == "client":
+                    motion = block["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
+                    motion.update(presented=450, discarded=150)
+
+        first = archive("motion", targets=["vela"], fast=False)
+        second = archive("motion", targets=["vela"], fast=False, change=losses)
+        metrics = compare(first, second)["targets"]["vela"]["metrics"]
+        changes = {group["metric"]: group["rows"] for group in release_changes(metrics)[0]}
+        self.assertEqual(changes["motion/presented_fraction"][0]["right_minus_left_range"], [-.25, -.25])
+        self.assertIn("motion/discarded", changes)
+        self.assertNotIn("motion/presented", changes)
+
     def test_release_changes_count_repeated_positions_separately_from_capture_gaps(self):
         def drag(phase, scenario, repeats, gap):
             def change(blocks):
@@ -255,7 +349,7 @@ class Findings(unittest.TestCase):
         self.assertEqual([c["metric"] for c in changes], ["session_pss_mib_median"])
         self.assertEqual((changes[0]["higher"], changes[0]["lower"], changes[0]["tested"]), (1, 1, 5))
         self.assertEqual([r["scenario"] for r in changes[0]["rows"]], ["idle", "local-hash"])
-        self.assertEqual(bookkeeping, 5)
+        self.assertEqual(bookkeeping, 4)
         self.assertLess(tested, len(metrics))
         self.assertEqual(release_changes(compare(first)["targets"]["vela"]["metrics"])[0], [])
         single = compare(archive("overhead", targets=("vela",)))["targets"]["vela"]["metrics"]

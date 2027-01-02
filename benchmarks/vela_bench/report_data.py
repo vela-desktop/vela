@@ -14,7 +14,7 @@ from . import BenchError
 from .archive import decode_json, read_json
 from .campaign import _archived_file
 from .diagnostics import distribution
-from .measurements import INPUT_SAMPLES, INPUT_WARMUP, VERSION
+from .measurements import INPUT_SAMPLES, INPUT_WARMUP, ORDERED_VERSIONS
 from .pixels import PNGRowCache, png_rgb
 from .series import MIN_P95_SAMPLES
 from .suite import scenarios
@@ -89,7 +89,7 @@ def _percentiles(bounds):
 
 def _intervals(events, motion):
     shown = [r for r in events if r.get("event") == "presented" and r["frame"] > motion["warmup_frames"]]
-    if motion["method"] == VERSION:
+    if motion["method"] in ORDERED_VERSIONS:
         shown.sort(key=lambda r: r["frame"])
     gaps = [b["presentation_ns"] - a["presentation_ns"] for a, b in zip(shown, shown[1:])]
     if not gaps or distribution(gaps) != motion["presentation_intervals_ms"]:
@@ -132,7 +132,9 @@ def report_context(directory, data):
             if "motion" in sample:
                 events = _records(directory, files, prefix + scenario + "-motion.jsonl")
                 if events:
-                    traces.append(dict(label, intervals=_intervals(events, sample["motion"])))
+                    motion = sample["motion"]
+                    traces.append(dict(label, intervals=_intervals(events, motion), presented=motion["presented"],
+                                       submitted=motion["submitted"], window=motion.get("window_monotonic_ns")))
             if "input" in sample:
                 stem = prefix + ("" if scenario == "neutral" else scenario + "-") + "input"
                 events = _records(directory, files, stem + ".jsonl")
@@ -150,6 +152,7 @@ def report_context(directory, data):
 
 def _edge_depths(metrics, image):
     """Farthest differing pixel from each window edge, by its nearest edge."""
+    from .pixels import address_rgb
     width, height, rgb = image
     (ox, oy), (columns, rows) = metrics["origin"], metrics["buffer_size"]
     corner = metrics["excluded_corner_side_pixels"]
@@ -160,10 +163,13 @@ def _edge_depths(metrics, image):
     for y in range(max(0, -oy), min(rows, height - oy)):
         # The same coordinate encoding as pixels.pattern_metrics. Whole rows
         # match almost everywhere, so only the others need a pixel scan.
-        expected[1::3] = bytes([y & 255]) * (last - first)
-        if tile != y >> 8:
-            tile = y >> 8
-            expected[2::3] = bytes(((x >> 8) & 15) * 16 + (tile & 15) for x in range(first, last))
+        if metrics.get("row_major"):
+            expected[:] = bytes(c for x in range(first, last) for c in address_rgb(y*columns + x))
+        else:
+            expected[1::3] = bytes([y & 255]) * (last - first)
+            if tile != y >> 8:
+                tile = y >> 8
+                expected[2::3] = bytes(((x >> 8) & 15) * 16 + (tile & 15) for x in range(first, last))
         start = 3 * ((oy + y) * width + ox + first)
         observed = rgb[start:start + len(expected)]
         if observed == expected:

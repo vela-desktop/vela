@@ -25,7 +25,7 @@ from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
 from .targets import MEASURED, measured
 
-VERSION = 'p4-pattern-resources-v10'
+VERSION = 'p4-pattern-resources-v11'
 PHASES = ('scaling','overhead')
 SCALES = (1.0,1.25,1.5,1.75,2.0)
 STATES = ('opened','snap-left','snap-right','maximized','restored')
@@ -54,10 +54,14 @@ SPEC_V7=dict(SPEC_V6, version='p4-pattern-resources-v7', resource_conditions=lis
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
 SPEC_V8=dict(SPEC_V7, version='p4-pattern-resources-v8', active_resource_sampling='fixed-period-until-completion-then-final-sample')
 SPEC_V9=dict(SPEC_V8, version='p4-pattern-resources-v9', idle_resource_sampling='first-periodic-inventory-after-full-window')
-SPEC=dict(SPEC_V9, version=VERSION, local_application_identity=['toolkit_version', 'font_sha256'],
+SPEC_V10=dict(SPEC_V9, version='p4-pattern-resources-v10', local_application_identity=['toolkit_version', 'font_sha256'],
           active_process_required=True, powercap_wrap_interval='previous-read-start-to-current-read-end',
           scaling_restore_requires_maximized_state=True, after_configure_ms=corpus.AFTER_CONFIGURE_MS)
-SESSION_VERSIONS = tuple(spec['version'] for spec in (SPEC_V7, SPEC_V8, SPEC_V9, SPEC))
+SPEC=dict(SPEC_V10, version=VERSION, pixel_oracle='coordinate-pattern-v2',
+          collector_children='reaped-child-user-and-system-cpu',
+          physical_checks=['animation-refresh', 'sampled-power-sources', 'primary-backlight'])
+ACTIVE_VERSIONS = (SPEC_V10['version'], VERSION)
+SESSION_VERSIONS = (SPEC_V7['version'], SPEC_V8['version'], SPEC_V9['version'], *ACTIVE_VERSIONS)
 CORPUS_VERSIONS = (SPEC_V5['version'], SPEC_V6['version'], *SESSION_VERSIONS)
 
 
@@ -187,7 +191,7 @@ def scaling_geometry(state, mode, scale, size, origin=None):
             raise BenchError(f'Scaling {state} is not aligned with the expected output edges')
 
 
-def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND,row_cache=None):
+def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND,row_cache=None,oracle=SPEC['pixel_oracle']):
     scale,state=row['scale'],row['state']
     if type(scale) is not float or scale not in SCALES or state not in STATES:
         raise BenchError('Unknown scaling condition')
@@ -215,7 +219,8 @@ def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND,row_cach
     output_size = [mode['width'], mode['height']]
     previous = 0
     for index, event in enumerate(events, 1):
-        if (not isinstance(event, dict) or event.get('sequence') != index or type(event.get('monotonic_ns')) is not int
+        if (not isinstance(event, dict) or event.get('method') != oracle
+                or event.get('sequence') != index or type(event.get('monotonic_ns')) is not int
                 or not previous <= event['monotonic_ns'] <= capture['begin_monotonic_ns']
                 or type(event.get('maximized')) is not bool):
             raise BenchError('Pattern configure stream identity or ordering changed')
@@ -389,7 +394,8 @@ def sample_active_work(future, health, sample):
     return result, completion
 
 
-def resource_condition(host,record,directory,target,layout,label,health,progress,profile=None,*,private_slice=None):
+def resource_condition(host,record,directory,target,layout,label,health,progress,profile=None,*,private_slice=None,
+                       conditions=None):
     if label not in RESOURCE_CONDITIONS:
         raise BenchError('Unknown fixed resource condition')
     if progress:
@@ -431,6 +437,8 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
     def inventory():
         rows.append(resources.snapshot(record['uid'], transport=transport, private_slice=private_slice))
         energy_samples.append(energy.sample(private=private_slice is not None))
+        if conditions is not None:
+            conditions.check(energy_samples[-1])
         return rows[-1]['begin_monotonic_ns']
 
     def sample():
@@ -508,11 +516,13 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
 def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=None,private_slice=None,energy_samples=None,
                      completion=None,method=VERSION):
     metrics=resources.metrics(rows,uid,transport,private_slice=private_slice)
+    if method == VERSION and 'collector_children_cpu_seconds' not in metrics:
+        raise BenchError('Missing collector child CPU accounting')
     if energy_samples is not None:
         metrics['energy'] = energy.metrics(energy_samples, rows)
     workloads = [{(p['pid'], p['start_ticks'], p['cgroup']) for p in row['processes']
                   if p['classification'] == 'benchmark-workload'} for row in rows]
-    if method == VERSION and private_slice is None and any(
+    if method in ACTIVE_VERSIONS and private_slice is None and any(
             'vela-benchmark-measurement.service' not in group.split('/')
             for identities in workloads for _, _, group in identities):
         raise BenchError('Unexpected workload service during resource measurement')
@@ -523,7 +533,7 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             raise BenchError('Resource idle window incomplete')
         if transport is not None or any(workloads):
             raise BenchError('Unexpected benchmark workload during idle sampling')
-        if method in (SPEC_V9['version'], VERSION) and energy_samples is not None:
+        if method in (SPEC_V9['version'], *ACTIVE_VERSIONS) and energy_samples is not None:
             interval = SPEC['resource_sample_interval_seconds'] * 1_000_000_000
             if any(row['begin_monotonic_ns'] < previous['end_monotonic_ns'] + interval
                    for row, previous in zip(rows[1:], energy_samples)):
@@ -545,7 +555,8 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             raise BenchError('Local resource workload did not complete its fixed work')
         metrics['workload']=work
     elif label=='window-interaction':
-        metrics['workload']=interactions.audit(raw,target,profile)
+        oracle = SPEC if method == VERSION else SPEC_V10
+        metrics['workload']=interactions.audit(raw,target,profile,oracle=oracle['pixel_oracle'])
         if private_slice is not None:
             metrics['workload']['input_helper_cost'] = 'fixture included in private slice CPU and PSS'
     elif label=='local-application':
@@ -557,6 +568,11 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
         # feedback does. Keep this bound independent of process exit timing.
         if label=='active-animation':
             stamps=[decode_json(line) for line in raw.splitlines()]
+            if method == VERSION:
+                from .diagnostics import verify_refresh, verify_timed_commit
+                verify_timed_commit(stamps)
+                if private_slice is None:
+                    verify_refresh(stamps, profile)
             begin=next(r['monotonic_ns'] for r in stamps if r.get('event')=='commit')
             end=max(r.get('received_monotonic_ns',0) for r in stamps)
         else:
@@ -565,7 +581,7 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             end=times.get('end_monotonic_ns')
         if (type(begin) is not int or type(end) is not int or not rows[0]['cpu_end_monotonic_ns']<=begin<=end<=rows[-1]['cpu_begin_monotonic_ns']):
             raise BenchError('Resource samples do not cover the completed workload')
-        if method == VERSION:
+        if method in ACTIVE_VERSIONS:
             # Ignore inventories straddling launch or exit. The interaction
             # scene must also survive through the final CPU and PSS sample.
             active = [ids for row, ids in zip(rows[1:-1], workloads[1:-1])
@@ -593,9 +609,12 @@ def run_workload(host,record,directory,target,layout,profile,phase,health,progre
             run_scaling(host,record,directory,target,layout,profile,health,progress,result)
         elif phase=='overhead':
             health()
+            conditions = None
             if private_slice is not None:
                 resources.accounting_cgroup(record['uid'], private_slice)
                 result.update(private_slice=private_slice, physical_acceptance=False)
+            else:
+                conditions = record.get('sampled_conditions') or energy.SampledConditions(record['measurement_conditions'])
             services = resources.system_inventory()
             atomic_json(directory / f'{target}-resources-system.json', services)
             result['settling_begin_monotonic_ns']=time.monotonic_ns()
@@ -614,7 +633,7 @@ def run_workload(host,record,directory,target,layout,profile,phase,health,progre
                         'begin_monotonic_ns': begin, 'end_monotonic_ns': time.monotonic_ns()}
                     health()
                 result['scenarios'][label]={'resources':resource_condition(host,record,directory,target,layout,label,
-                                                   health,progress,profile,private_slice=private_slice)}
+                                                   health,progress,profile,private_slice=private_slice,conditions=conditions)}
         else:
             raise BenchError('Unknown P4 phase')
         result['status']='passed'
@@ -646,11 +665,11 @@ def audit_condition_timing(source, label, previous_end, intervals):
     return cleanup
 
 
-def audit_measurements(directory,target,profile,phase,*,private_slice=None):
+def audit_measurements(directory,target,profile,phase,*,private_slice=None,sampled=None):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-measurements.json')
     legacy=saved.get('method')==SPEC_V3['version']
-    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC_V8,SPEC_V9,SPEC)}
+    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC_V8,SPEC_V9,SPEC_V10,SPEC)}
     full_resources = saved.get('method') in SESSION_VERSIONS
     if (saved.get('private_slice') != private_slice or private_slice is not None and
             (phase != 'overhead' or not full_resources or saved.get('physical_acceptance') is not False)):
@@ -674,7 +693,8 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
         previous_end=-1
         for name in expected:
             row=saved['scenarios'][name]
-            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(row,directory,profile,target,parking=parking,row_cache=row_cache):
+            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(
+                    row, directory, profile, target, parking=parking, row_cache=row_cache, oracle=saved['spec']['pixel_oracle']):
                 raise BenchError('Scaling summary differs from original pixels')
             if row['pattern_events'][0]['monotonic_ns']<previous_end:
                 raise BenchError('Scaling evidence order changed')
@@ -703,6 +723,19 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
         if not isinstance(uid,str) or not uid.isdigit() or int(uid)<=0:
             raise BenchError('Missing reserved session UID')
         previous_end=ended
+        conditions = None
+        if saved['method'] == VERSION and private_slice is None:
+            state = read_json(directory/'state.json')
+            snapshot = state['conditions_snapshot']
+            if not isinstance(snapshot, dict) or snapshot.get('profile') != profile:
+                raise BenchError('Resource conditions differ from the physical session')
+            conditions = sampled or energy.SampledConditions(snapshot)
+            # A source unreadable at the greeter may have a known state only
+            # in a bracketing readback. Every known value must agree.
+            if snapshot.get('source') == 'declared-wayland-greeter':
+                suffixes = ('conditions', 'conditions-before', 'conditions-after') if 'suite_identity' in state else ('conditions',)
+                for suffix in suffixes:
+                    conditions.check_sources(read_json(directory/f'{target}-{suffix}.json')['power_sources'])
         for label in labels:
             sample=saved['scenarios'][label]
             source=read_json(directory/f'{target}-resources-{label}.json')
@@ -723,7 +756,7 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                 if not isinstance(energy_samples, list):
                     raise BenchError('Missing energy samples for the resource condition')
             completion = source.get('worker_completion_monotonic_ns')
-            if saved['method'] in (SPEC_V8['version'], SPEC_V9['version'], VERSION) and label != 'idle':
+            if saved['method'] in (SPEC_V8['version'], SPEC_V9['version'], *ACTIVE_VERSIONS) and label != 'idle':
                 if type(completion) is not int:
                     raise BenchError('Missing resource completion observation')
             elif 'worker_completion_monotonic_ns' in source:
@@ -733,6 +766,9 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                                                     private_slice=private_slice,energy_samples=energy_samples,
                                                     completion=completion,method=saved['method'])}:
                 raise BenchError('Resource summary differs from raw process/cgroup evidence')
+            if conditions is not None:
+                for reading in energy_samples:
+                    conditions.check(reading)
             previous_end = (audit_condition_timing(source, label, previous_end, intervals)
                             if full_resources else source['samples'][-1]['end_monotonic_ns'])
     else:

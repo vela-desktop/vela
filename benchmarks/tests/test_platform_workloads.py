@@ -47,12 +47,37 @@ def pattern(width=64,height=48):
 def sample(stamp=1_000_000_000,cpu=100_000,pid=22,start=42):
     return {'event':'resource-sample','uid':1001,'begin_monotonic_ns':stamp,'end_monotonic_ns':stamp+100,
         'cpu_begin_monotonic_ns':stamp+40,'cpu_end_monotonic_ns':stamp+60,'cpu_usage_usec':cpu,
-        'collector_cpu_seconds':stamp/1e11,'clock_ticks_per_second':100,'vanished_during_inventory':[],
+        'collector_cpu_seconds':stamp/1e11,'collector_children_cpu_seconds':stamp/1e12,
+        'clock_ticks_per_second':100,'vanished_during_inventory':[],
         'processes':[{'pid':pid,'start_ticks':start,'cpu_ticks':100,'pss_kib':1024,
         'name':'fixture','cgroup':'0::/user.slice/user-1001.slice/user@1001.service/app.slice/app.service','classification':'session'}]}
 
 
 class Pixels(unittest.TestCase):
+    def test_wide_and_portrait_patterns_detect_4096_pixel_wrap(self):
+        from vela_bench.report_data import _edge_depths
+        for w, h in ((5120, 32), (32, 5120)):
+            with self.subTest(width=w), tempfile.TemporaryDirectory() as tmp:
+                meta = dict(event='pattern', method='coordinate-pattern-v2', protocol='wayland',
+                            logical_width=w, logical_height=h, buffer_width=w, buffer_height=h,
+                            scale120=120, sequence=1, viewport=True)
+                path = Path(tmp)/'wide.png'
+                rgb = bytearray().join(i.to_bytes(3, 'little') for i in range(w*h))
+                path.write_bytes(png_bytes(w, h, rgb))
+                self.assertTrue(pattern_metrics(path, meta, [w, h], 1.)['pixel_equality'])
+                step = 4096 if w > h else 4096*w
+                index = 3*(12*w+12)
+                rgb[index+3*step:index+3*step+3] = rgb[index:index+3]
+                path.write_bytes(png_bytes(w, h, rgb))
+                result = pattern_metrics(path, meta, [w, h], 1.)
+                self.assertEqual(result['different_pixels'], 1)
+                self.assertFalse(result['pixel_equality'])
+                self.assertTrue(_edge_depths(result, (w, h, rgb)))
+                path.write_bytes(png_bytes(w, h, pattern(w, h)))
+                legacy = dict(meta, method='coordinate-pattern-v1')
+                self.assertTrue(pattern_metrics(path, legacy, [w, h], 1.)['pixel_equality'])
+
+
     def test_kwin_preflight_rejects_one_wrong_pixel_outside_the_voting_grid(self):
         from plasma_integration import check_fractional_pattern
         meta = {'event': 'pattern', 'method': 'coordinate-pattern-v1', 'protocol': 'wayland',
@@ -124,7 +149,7 @@ class ScalingState(unittest.TestCase):
 
     def fixture(self, directory, state, *, size=None, origin=(8, 32)):
         def event(sequence, stamp, width, height, maximized):
-            return {'event':'pattern', 'method':'coordinate-pattern-v1', 'protocol':'wayland',
+            return {'event':'pattern', 'method':'coordinate-pattern-v2', 'protocol':'wayland',
                     'viewport':True, 'scale120':120, 'sequence':sequence, 'monotonic_ns':stamp,
                     'logical_width':width, 'logical_height':height, 'buffer_width':width,
                     'buffer_height':height, 'maximized':maximized}
@@ -268,6 +293,26 @@ class ScalingState(unittest.TestCase):
 
 
 class ResourceAccounting(unittest.TestCase):
+    def test_reaped_health_probe_cpu_is_separate_and_required_in_v11(self):
+        from vela_bench.platform_workloads import SPEC_V10, resource_metrics
+        rows = [sample(i*1_000_000_000, 10_000*i) for i in range(31)]
+        for i, row in enumerate(rows):
+            row['collector_children_cpu_seconds'] = 1 + .01*i
+        result = resource_metrics(rows, 1001, 'idle', '')
+        self.assertAlmostEqual(result['collector_children_cpu_seconds'], .3)
+        self.assertAlmostEqual(result['cpu_seconds'], .3)
+        self.assertAlmostEqual(result['collector_cpu_seconds'], .3)
+        for bad in (-1, float('nan'), True, None, 1):
+            rows[5]['collector_children_cpu_seconds'] = bad
+            with self.subTest(value=bad), self.assertRaisesRegex(BenchError, 'collector child'):
+                resource_metrics(rows, 1001, 'idle', '')
+        for row in rows:
+            del row['collector_children_cpu_seconds']
+        with self.assertRaisesRegex(BenchError, 'collector child'):
+            resource_metrics(rows, 1001, 'idle', '')
+        old = resource_metrics(rows, 1001, 'idle', '', method=SPEC_V10['version'])
+        self.assertNotIn('collector_children_cpu_seconds', old)
+
     def test_cleanup_clock_follows_successful_service_stop(self):
         from vela_bench import platform_workloads as workloads
         from vela_bench.archive import read_json
@@ -309,6 +354,7 @@ class ResourceAccounting(unittest.TestCase):
 
         def condition(host, record, directory, target, layout, label, *args, **kwargs):
             nonlocal now
+            self.assertIs(kwargs['conditions'], sampled)
             events.append(label)
             now += 1_000_000_000
             return {}
@@ -317,7 +363,10 @@ class ResourceAccounting(unittest.TestCase):
                 patch.object(workloads.time, 'monotonic_ns', side_effect=lambda: now), \
                 patch.object(workloads.time, 'sleep', side_effect=wait), \
                 patch.object(workloads, 'resource_condition', side_effect=condition):
-            result = workloads.run_workload(None, {}, Path(tmp), 'vela', None, {}, 'overhead', lambda: None)
+            snapshot = {'brightness': {}, 'power_sources': {'AC': None}}
+            sampled = energy.SampledConditions(snapshot)
+            record = {'measurement_conditions': snapshot, 'sampled_conditions': sampled}
+            result = workloads.run_workload(None, record, Path(tmp), 'vela', None, {}, 'overhead', lambda: None)
         self.assertEqual(result['status'], 'passed')
         self.assertEqual(events, [10, 'idle', 2, 'active-animation', 2, 'window-interaction',
                                   2, 'local-hash', 2, 'local-application'])
@@ -390,7 +439,7 @@ class PlatformControls(unittest.TestCase):
         from vela_bench.host import Layout
         from vela_bench.platform_workloads import require_window_instruments
         host, layout = Mock(), Layout(Path('/fixture'))
-        pattern = Mock(returncode=0, stdout='coordinate-pattern-v1\n')
+        pattern = Mock(returncode=0, stdout='coordinate-pattern-v2\n')
         actions = Mock(stdout='maximize restore maximize-toggle point snap-left snap-right')
         host.run.side_effect = [Mock(returncode=1), pattern, actions, pattern, actions]
         with self.assertRaisesRegex(BenchError, 'vela-pattern'):
@@ -459,7 +508,21 @@ class P4Planning(unittest.TestCase):
     def test_mixed_p2_p4_schedule_keeps_distinct_immutable_workloads(self):
         plan=execution_selection({'targets':{'vela':{}}},['vela'],case='calibrate',fast=True,seed=0,
             phases=['motion','overhead'],exercise=False)
-        self.assertEqual([b['workload'] for b in plan['blocks']],['p2-neutral-client-v4',VERSION])
+        self.assertEqual([b['workload'] for b in plan['blocks']],['p2-neutral-client-v5',VERSION])
+
+
+def restore_v10_evidence(source, target, saved):
+    """Recreate the v1 pattern stream and the original controller-only counters."""
+    from vela_bench.archive import read_json
+    work = source / f'{target}-resources-window-interaction.work.jsonl'
+    work.write_text(work.read_text().replace('coordinate-pattern-v2', 'coordinate-pattern-v1'))
+    for label, scenario in saved['scenarios'].items():
+        path = source / f'{target}-resources-{label}.json'
+        data = read_json(path)
+        for sample in data['samples']:
+            del sample['collector_children_cpu_seconds']
+        atomic_json(path, data)
+        del scenario['resources']['collector_children_cpu_seconds'], scenario['resources']['collector_children_scope']
 
 
 def remove_worker_timing(source, target, saved):
@@ -547,7 +610,7 @@ class ResourceCampaign(unittest.TestCase):
             completion = offset + 43_500_000_000 if raw else None
             for row in rows:
                 with patch('time.monotonic_ns', return_value=row['end_monotonic_ns']):
-                    energy_samples.append(energy.sample(private=True))
+                    energy_samples.append(energy.sample(sysroot=source))
             atomic_json(source/f'{target}-resources-{label}.json',{'uid':1001,'samples':rows,'energy_samples':energy_samples,
                 'controller_begin_monotonic_ns':offset+10_000_000_000,
                 'controller_cleanup_end_monotonic_ns':offset+45_000_000_000,
@@ -687,11 +750,103 @@ class ResourceCampaign(unittest.TestCase):
                 audit_measurements(source,target,block['profile'],'overhead')
         atomic_json(path,original)
 
+    def test_overhead_replay_rejects_unscoped_battery_transition_between_windows(self):
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 0)
+        block = latest(self.layout)['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        state = read_json(source/'state.json')
+        state['conditions_snapshot']['power_sources'] = {}
+        atomic_json(source/'state.json', state)
+        # A missing first inventory already rules out joules in each window.
+        # Later valid readings must still protect the resource comparison.
+        for label, status in (('idle', 'Charging'), ('active-animation', 'Discharging')):
+            path = source/f'{target}-resources-{label}.json'
+            raw = read_json(path)
+            raw['energy_samples'][9]['power_supply'] = {'devices': {'BAT0': {'type': 'Battery', 'status': status}}}
+            atomic_json(path, raw)
+        with self.assertRaisesRegex(BenchError, 'changed discharge state'):
+            audit_measurements(source, target, block['profile'], 'overhead')
+
+    def test_overhead_replay_links_intermittent_wireless_readings_across_windows(self):
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import audit_block, latest
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 0)
+        data = latest(self.layout)
+        block = data['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        state = read_json(source/'state.json')
+        state['conditions_snapshot'].update(source='declared-wayland-greeter', power_sources={'pad': None})
+        state['suite_identity'] = {}
+        atomic_json(source/'state.json', state)
+        for suffix in ('conditions', 'conditions-before', 'conditions-after'):
+            atomic_json(source/f'{target}-{suffix}.json', {'power_sources': {'pad': None}})
+
+        def write_source(label, online):
+            path = source/f'{target}-resources-{label}.json'
+            raw = read_json(path)
+            raw['energy_samples'][9]['power_supply'] = {
+                'devices': {'pad': {'type': 'Wireless', 'scope': 'System', 'online': online}}}
+            atomic_json(path, raw)
+
+        write_source('idle', 1)
+        write_source('active-animation', None)
+        applied = {'status': 'passed', 'observed_power_sources': {'pad': None}}
+        with patch('vela_bench.campaign.audit_pilot', return_value=applied):
+            audit = audit_block(source, block, data['plan'], state)
+            self.assertEqual(audit['observed_power_sources'], {'pad': '1'})
+        for suffix in ('conditions', 'conditions-before', 'conditions-after'):
+            path = source/f'{target}-{suffix}.json'
+            atomic_json(path, {'power_sources': {'pad': '0'}})
+            with self.subTest(suffix=suffix), self.assertRaisesRegex(BenchError, 'Power source changed'):
+                audit_measurements(source, target, block['profile'], 'overhead')
+            atomic_json(path, {'power_sources': {'pad': None}})
+        write_source('local-application', 0)
+        with self.assertRaisesRegex(BenchError, 'Power source changed'):
+            audit_measurements(source, target, block['profile'], 'overhead')
+
+    def test_overhead_replay_checks_profile_against_interior_samples_and_animation_feedback(self):
+        import json
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 0)
+        block = latest(self.layout)['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        state = read_json(source/'state.json')
+        state['conditions_snapshot']['power_sources'] = {'AC': '0'}
+        atomic_json(source/'state.json', state)
+        idle = source/f'{target}-resources-idle.json'
+        original = read_json(idle)
+        for kind in ('Mains', 'USB_PD_DRP', 'Wireless'):
+            broken = copy.deepcopy(original)
+            for index, online in enumerate((0, 1, 0), start=8):
+                broken['energy_samples'][index]['power_supply'] = {
+                    'devices': {'AC': {'type': kind, 'scope': 'System', 'online': online}}}
+            atomic_json(idle, broken)
+            with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'Power source changed'):
+                audit_measurements(source, target, block['profile'], 'overhead')
+        atomic_json(idle, original)
+        state['conditions_snapshot']['power_sources'] = {}
+        atomic_json(source/'state.json', state)
+        log = source/f'{target}-resources-active-animation.work.jsonl'
+        events = [json.loads(line) for line in log.read_text().splitlines()]
+        next(row for row in events if row['event'] == 'presented')['refresh_ns'] = 8_333_333
+        log.write_text(''.join(json.dumps(row)+'\n' for row in events))
+        with self.assertRaisesRegex(BenchError, 'refresh'):
+            audit_measurements(source, target, block['profile'], 'overhead')
+
     def test_every_pause_is_required_since_v7(self):
         import test_measurements
         from vela_bench.archive import read_json
         from vela_bench.campaign import latest
-        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8, SPEC_V9
+        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8, SPEC_V9, SPEC_V10
         self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
         block = latest(self.layout)['blocks'][0]
         source = self.layout.base / 'pilots' / block['pilot_run_id']
@@ -711,7 +866,15 @@ class ResourceCampaign(unittest.TestCase):
                 atomic_json(path, broken)
                 with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
                     audit_measurements(source, target, block['profile'], 'overhead')
-        for spec in (SPEC_V9, SPEC_V8):
+        restore_v10_evidence(source, target, original)
+        # Older archives did not bind interior power readings to the
+        # greeter snapshot. Keep their original evidence requirements.
+        idle = source / f'{target}-resources-idle.json'
+        raw = read_json(idle)
+        raw['energy_samples'][9]['power_supply'] = {
+            'devices': {'AC': {'type': 'Wireless', 'scope': 'System', 'online': 1}}}
+        atomic_json(idle, raw)
+        for spec in (SPEC_V10, SPEC_V9, SPEC_V8):
             archived = dict(original, method=spec['version'], spec=spec)
             atomic_json(path, archived)
             self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
@@ -756,6 +919,10 @@ class ResourceCampaign(unittest.TestCase):
         for label in RESOURCE_CONDITIONS:
             samples=source/f'{target}-resources-{label}.json'
             evidence=read_json(samples)
+            for reading in evidence['energy_samples']:
+                reading['private'] = True
+                for key in energy.GROUPS:
+                    del reading[key]
             for index,row in enumerate(evidence['samples']):
                 row['private_slice']=SLICE
                 workload=row['processes'][0]['classification']=='benchmark-workload'
@@ -871,6 +1038,7 @@ class ResourceCampaign(unittest.TestCase):
         source=self.layout.base/'pilots'/block['pilot_run_id']
         path=source/f'{target}-measurements.json'
         saved=read_json(path)
+        restore_v10_evidence(source, target, saved)
         remove_worker_timing(source, target, saved)
         del saved['scenarios']['local-application']
         del saved['shared_system_services']

@@ -131,6 +131,44 @@ class CalibrationCampaign(unittest.TestCase):
         self.assertEqual(result["qualification"]["status"], "pending")
         self.assertFalse(result["full_suite_complete"])
 
+    def test_intermittent_power_agrees_across_checkpoints_resume_and_export(self):
+        from vela_bench import campaign
+        from vela_bench.discovery import file_hash
+
+        self.fail_plasma = False
+        self.snapshot["power_sources"] = {"AC": None}
+        readings = {"vela": "1", "plasma": "0"}
+        original = campaign.audit_pilot.return_value
+        campaign.audit_pilot.side_effect = lambda path, target, *args, **kw: dict(
+            original, observed_power_sources={"AC": readings[target]})
+        self.assertEqual(self.campaign(), 1)
+        first = latest(self.layout)
+        self.assertEqual([b["status"] for b in first["blocks"]], ["complete", "failed"])
+        self.assertIn("Power source changed", first["blocks"][-1]["error"])
+        self.assertEqual(self.campaign(resume=first["run_id"]), 1)
+        readings["plasma"] = "1"
+        self.assertEqual(self.campaign(resume=first["run_id"]), 0)
+        data = latest(self.layout)
+        self.assertEqual(data["resolved_conditions"]["power_sources"], {"AC": None})
+        directory = export_campaign(self.layout.path("exports"), data, self.layout)
+        self.assertEqual(read_export(directory), data)
+
+        # A rehashed pair of individually consistent blocks can still disagree.
+        readings["plasma"] = "0"
+        with self.assertRaisesRegex(BenchError, "lifecycle acceptance"):
+            read_export(directory)
+        block = data["blocks"][-1]
+        block["audit"]["observed_power_sources"]["AC"] = "0"
+        manifest = read_json(directory / "manifest.json")
+        checkpoint = f"attempts/{block['id']}-complete.json"
+        complete = dict(read_json(directory / checkpoint), audit=block["audit"])
+        for name, value in (("summary.json", data), (checkpoint, complete)):
+            atomic_json(directory / name, value)
+            manifest["files"][name] = file_hash(directory / name)
+        atomic_json(directory / "manifest.json", manifest)
+        with self.assertRaisesRegex(BenchError, "Power source changed"):
+            read_export(directory)
+
     def test_resume_across_boots_exports_new_checkpoint_and_preserves_partial_journal(self):
         output = self.layout.path("exports")
         with patch("vela_bench.archive.boot_id", return_value="first-boot"), patch("vela_bench.archive.time.monotonic_ns", return_value=200):

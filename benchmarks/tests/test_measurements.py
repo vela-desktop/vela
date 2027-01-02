@@ -18,6 +18,9 @@ from vela_bench.measurements import (SPEC, VERSION, aggregate, input_metrics, mo
     MOTION_WARMUP, MOTION_SAMPLES)
 
 
+PROFILE = {"mode": {"refresh_mhz": 60000}}
+
+
 def native(rows):
     next(row for row in rows if row['event']=='probe').update(
         display_protocol='wayland', window_protocol='xdg-shell', buffer_backend='wl_shm',buffer_width=640,buffer_height=360)
@@ -53,9 +56,68 @@ def gpu_rows(mode='explicit', frames=10):
 
 
 class Metrics(unittest.TestCase):
+    def test_commit_and_monotonic_clock_cannot_disagree_on_the_same_clock(self):
+        _, rows = motion_rows()
+        for row in rows:
+            if 'commit_clock_ns' in row:
+                row['commit_clock_ns'] = 1
+        raw = ''.join(json.dumps(row)+'\n' for row in rows)
+        with self.assertRaisesRegex(BenchError, 'shared clock'):
+            motion_metrics(raw, rows, PROFILE)
+
+    def test_old_probes_do_not_qualify_for_the_current_method(self):
+        from vela_bench.measurements import SPEC_V4
+        rows, injections = input_rows()
+        next(row for row in rows if row['event'] == 'probe').pop('timed_commit')
+        with self.assertRaisesRegex(BenchError, 'timed commit'):
+            input_metrics(rows, injections, profile=PROFILE)
+        self.assertEqual(input_metrics(rows, injections, method=SPEC_V4['version'])['actions'], 100)
+
+    def test_physical_input_checks_refresh_even_when_timing_and_counts_match(self):
+        for flags, refresh in ((0, 0), (1, 0), (0, 16_666_667), (1, 33_333_333)):
+            with self.subTest(flags=flags, refresh=refresh):
+                rows, injections = input_rows()
+                expected = input_metrics(rows, injections, profile=PROFILE)
+                next(r for r in rows if r.get('event') == 'presented' and r['frame'] == 80).update(
+                    flags=flags, refresh_ns=refresh)
+                with self.assertRaisesRegex(BenchError, 'fixed refresh'):
+                    input_metrics(rows, injections, profile=PROFILE)
+                self.assertEqual(input_metrics(rows, injections, profile=PROFILE, physical_output_required=False), expected)
+
+    def test_acquire_duration_must_be_measured_inside_the_stimulus(self):
+        from vela_bench.measurements import SPEC_V4, load_metrics
+        rows = gpu_rows(frames=140)
+        sample = {'input': {'window_monotonic_ns': [10**9, 12*10**9]},
+                  'motion': {'window_monotonic_ns': [14*10**9, 20*10**9]}}
+        self.assertTrue(load_metrics(rows, 'explicit', sample, 1001)['measurement_window_covered'])
+        for job in rows:
+            if job['event'] == 'gpu-complete' and job['frame'] >= 90:
+                job['gpu_duration_ms'] = 45
+        self.assertEqual(load_metrics(rows, 'explicit', sample, 1001,
+                                      method=SPEC_V4['version'])['gpu_duration_ms']['p50'], 150)
+        for check in (lambda: producer_metrics(rows, 'explicit', sample['motion']['window_monotonic_ns']),
+                      lambda: load_metrics(rows, 'explicit', sample, 1001)):
+            with self.assertRaisesRegex(BenchError, '50% tolerance'):
+                check()
+
+    def test_combined_contention_cannot_hide_missing_load_during_motion(self):
+        from test_contention import load_rows
+        from vela_bench.measurements import SPEC_V4, load_metrics
+        rows = load_rows()
+        sample = {'input': {'window_monotonic_ns': [10**9, 20*10**9]},
+                  'motion': {'window_monotonic_ns': [21*10**9, 30*10**9]}}
+        self.assertTrue(load_metrics(rows, 'cpu', sample, 1001)['window_covered'])
+        for row in rows:
+            if row['event'] == 'cpu-load-sample':
+                i = row['sequence']
+                row['cpu_time_ns'] = min(i, 42)*450_000_000 + max(i-42, 0)*5_000_000
+        self.assertTrue(load_metrics(rows, 'cpu', sample, 1001, method=SPEC_V4['version'])['window_covered'])
+        with self.assertRaisesRegex(BenchError, 'achieved load'):
+            load_metrics(rows, 'cpu', sample, 1001)
+
     def test_input_warmup_is_excluded_but_all_105_actions_are_validated(self):
         rows, injections=input_rows()
-        result=input_metrics(rows,injections)
+        result=input_metrics(rows,injections,profile=PROFILE)
         self.assertEqual(result['actions'],100)
         self.assertEqual(result['injection_to_presentation_upper_ms']['samples'],100)
         self.assertEqual(result['client_receipt_to_presentation_ms']['p50'],4)
@@ -72,14 +134,14 @@ class Metrics(unittest.TestCase):
         feedback = next(row for row in rows if row['event'] == 'presented' and row['frame'] == 105)
         feedback['received_monotonic_ns'] = injections[-1]['before_monotonic_ns'] + 80_000_000
         with self.assertRaisesRegex(BenchError, 'next injection'):
-            input_metrics(rows, injections)
+            input_metrics(rows, injections, profile=PROFILE)
         self.assertEqual(input_metrics(rows, injections, method=SPEC_V3['version'])['actions'], 100)
 
     def test_bad_native_backend_and_warmup_counts_cannot_pass(self):
         rows,injections=input_rows()
         next(r for r in rows if r['event']=='probe')['display_protocol']='x11'
         with self.assertRaises(BenchError):
-            input_metrics(rows,injections)
+            input_metrics(rows,injections,profile=PROFILE)
         rows,injections=input_rows()
         with self.assertRaises(BenchError):
             input_metrics(rows,injections[:-1])
@@ -192,7 +254,7 @@ class Metrics(unittest.TestCase):
     def test_pairing_reports_absolute_deltas_without_claiming_no_contention(self):
         rows,inj=input_rows()
         raw,motion=motion_rows()
-        control={'input':input_metrics(rows,inj),'motion':motion_metrics(raw,motion,{'mode':{'refresh_mhz':60000}})}
+        control={'input':input_metrics(rows,inj,profile=PROFILE),'motion':motion_metrics(raw,motion,{'mode':{'refresh_mhz':60000}})}
         loaded=copy.deepcopy(control)
         loaded['input']['injection_to_presentation_upper_ms']['p50']+=40
         control['input']['window_monotonic_ns']=[1,2]
@@ -217,7 +279,7 @@ class Metrics(unittest.TestCase):
 
     def test_raw_audit_rejects_changed_summary_and_family_completion_claim(self):
         rows,inj=input_rows()
-        metrics=input_metrics(rows,inj)
+        metrics=input_metrics(rows,inj,profile=PROFILE)
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             prefix=root/'vela-measure-input'
@@ -227,11 +289,11 @@ class Metrics(unittest.TestCase):
             summary={'schema':1,'method':VERSION,'phase':'responsiveness','spec':SPEC,'status':'passed',
                      'scenarios':{'neutral':{'input':metrics}},'failures':[],'family_complete':False}
             atomic_json(root/'vela-measurements.json',summary)
-            self.assertEqual(audit_measurements(root,'vela',{},'responsiveness'),summary)
+            self.assertEqual(audit_measurements(root,'vela',PROFILE,'responsiveness'),summary)
             summary['family_complete']=True
             atomic_json(root/'vela-measurements.json',summary)
             with self.assertRaises(BenchError):
-                audit_measurements(root,'vela',{},'responsiveness')
+                audit_measurements(root,'vela',PROFILE,'responsiveness')
 
     def test_unsupported_phase_cannot_be_dispatched_by_privileged_executor(self):
         for phase in ('report','check'):
@@ -269,7 +331,7 @@ class MeasurementCampaign(unittest.TestCase):
             prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
             atomic_json(prefix.with_suffix('.injections.json'),inj)
             atomic_json(prefix.with_suffix('.json'),{'status':'passed','uinput_cleanup':'passed'})
-            sample['input']=input_metrics(rows,inj)
+            sample['input']=input_metrics(rows,inj,profile=PROFILE)
         elif phase=='motion':
             raw,rows=motion_rows()
             prefix=source/(target+'-measure-neutral-motion')

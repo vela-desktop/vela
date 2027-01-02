@@ -153,13 +153,12 @@
     ]
   },
   {
-    "classification": "false-positive", "issue": "#496", "date": "2026-12-29",
-    "scope": "Benchmark CLI process calls",
+    "classification": "false-positive", "issue": "#496", "date": "2027-01-01",
+    "scope": "Benchmark CLI foreground launcher call",
     "reason": "An administrator invokes the local launcher or parser using argument vectors.",
     "evidence": "benchmarks/tests/test_execution.py",
     "sites": [
-      "benchmarks/vela_bench/cli.py NOSONAR S8705 d36e846c3b5bfda6",
-      "benchmarks/vela_bench/cli.py NOSONAR S8705 2860acdf9152a8a9"
+      "benchmarks/vela_bench/cli.py NOSONAR S8705 e9bdb7c97c46278c"
     ]
   },
   {

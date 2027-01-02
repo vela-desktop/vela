@@ -140,7 +140,7 @@ def _resources(data):
         ("work_end_to_cpu_sample_ms", "ms"), ("worker_end_to_inventory_ms", "ms"),
         ("workload_samples_during_run", "count"),
         ("vanished_during_inventory", "count"), ("maximum_inventory_span_ms", "ms"),
-        ("collector_cpu_seconds", "s"), ("collector_transport_samples", "count"),
+        ("collector_cpu_seconds", "s"), ("collector_children_cpu_seconds", "s"), ("collector_transport_samples", "count"),
         ("idle_control_cpu_seconds", "s"), ("idle_control_pss_mib_median", "MiB"),
         ("collector_transport_cpu_seconds_observed", "s"), ("collector_transport_pss_mib_max", "MiB")))
     if "elapsed_seconds" in data:
@@ -219,6 +219,8 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
         if name in ("launcher-0", "close-0"):
             continue
         metrics = action["metrics"]
+        movement_gap = ("destination verified but capture missed the trajectory"
+                        if metrics.get("movement_observation") == "endpoint-only" else None)
         prefix, _, index = name.partition("-")
         if prefix in groups and index in ("1", "2", "3", "4", "5"):
             groups[prefix].append(metrics)
@@ -226,7 +228,7 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
             for field in _TIMINGS:
                 upper = metrics.get(field + "_upper_ms")
                 if upper is None:
-                    yield name, _Metric(field, "ms", None, reason="no sampled bound for this visual state")
+                    yield name, _Metric(field, "ms", None, reason=movement_gap or "no sampled bound for this visual state")
                 else:
                     yield name, _Metric(field, "ms", [metrics[field + "_lower_ms"], upper])
         if "captures" in action:
@@ -237,10 +239,10 @@ def _desktop_actions(actions, *, separate_panel_gaps=False):
         if _PAUSE in metrics:
             upper = metrics[_PAUSE]
             if upper is None:
-                reason = "insufficient observations during active motion"
+                reason = movement_gap or "insufficient observations during active motion"
                 yield name, _Metric(_PAUSE, "ms", None, reason=reason)
                 repeat = "unchanged_adjacent_observations"
-                if separate_panel_gaps and name in ("panel-open", "panel-close") and metrics.get(repeat) is None:
+                if separate_panel_gaps and metrics.get(repeat) is None:
                     yield name, _Metric(repeat, "count", None, reason=reason)
             else:
                 yield name, _Metric(_PAUSE, "ms", [0, upper])
@@ -289,6 +291,16 @@ def _desktop(result):
                     yield name, _Metric("loaded_minus_control/" + _PAUSE, "ms", [-value["control"], value["loaded"]])
 
 
+def animation_cost(data):
+    """Keep the CPU and frame count of each block together before taking medians."""
+    frames = data.get("workload", {}).get("presented")
+    if frames is None:
+        return None
+    if type(frames) is not int or frames < 1:
+        raise BenchError("No presented animation frames for CPU accounting")
+    return _Metric("cpu_ms_per_presented_frame", "ms/frame", 1000 * data["cpu_seconds"] / frames, frames)
+
+
 def _metrics(block):
     if block["track"] == "desktop":
         yield from _desktop(block["audit"]["desktop_observation"])
@@ -298,7 +310,12 @@ def _metrics(block):
         if block["track"] == "client":
             points = _client(sample, scenarios.get(name + "-control"))
         elif "resources" in sample:
-            points = _resources(sample["resources"])
+            resources = sample["resources"]
+            points = _resources(resources)
+            if name == "active-animation":
+                from .platform_workloads import VERSION
+                if block["audit"]["measurements"].get("method") == VERSION and (cost := animation_cost(resources)):
+                    yield name, cost
         else:
             points = _scaling(sample["metrics"])
         for point in points:
@@ -387,7 +404,15 @@ def _index(rows, target):
             for r in rows if r["target"] == target and not r["metric"].startswith(diagnostics)}
 
 
-def contrasts(left, right, left_target, right_target, repetitions):
+def idle_total(row):
+    """Idle windows end at a sampling tick, so raw totals have different exposure."""
+    return (row["phase"] == "overhead" and row["scenario"] == "idle"
+            and (row["metric"] in ("cpu_seconds", "collector_cpu_seconds", "collector_children_cpu_seconds",
+                                   "idle_control_cpu_seconds", "collector_transport_cpu_seconds_observed")
+                 or row["metric"].endswith("/energy_j")))
+
+
+def contrasts(left, right, left_target, right_target, repetitions, *, legacy_idle_totals=False):
     """Right minus left. Signed effects, counts and intervals use absolute units."""
     before, after = _index(left, left_target), _index(right, right_target)
     comparisons, excluded = [], []
@@ -397,6 +422,8 @@ def contrasts(left, right, left_target, right_target, repetitions):
         if not a or not b or a["interval"] != b["interval"] or any(
                 row["independent_blocks"] != repetitions for row in (a, b)):
             excluded.append(dict(item, reason="unmatched metric or missing repetitions"))
+            continue
+        if not legacy_idle_totals and idle_total(item):
             continue
         if item["metric"] in ("offscreen_pixels", "different_pixels"):
             areas = {s.get("samples") for row in (a, b) for s in row["blocks"]}

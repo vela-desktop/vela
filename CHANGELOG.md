@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Desktop benchmarks now stop and recover more reliably after interruptions.
+  Reports show how many frames reached the display and distinguish idle
+  power from the total energy spent during a sample. Slow screen capture
+  can still confirm a window reached its destination even when the report
+  cannot measure the movement.
 - The shell uses less video memory at idle and while keeping recently
   closed panels ready to reopen.
 - The XDG desktop portal now recognizes the shell and User Account Control.

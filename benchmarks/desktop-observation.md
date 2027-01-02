@@ -1,13 +1,13 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v7`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v9`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
 
 ## Native scene readiness
 
-In P3 v7 the Qt client reports readiness after its first backing-store
+Since P3 v7 the Qt client reports readiness after its first backing-store
 flush. The flush does not prove that the window is visible. The Vela and
 Plasma integration tests wait for the same marker in two consecutive
 captures. The controller checks the captured pixels independently of the
@@ -35,7 +35,7 @@ available cores. These differences preclude physical performance rankings.
 | Phase | Checks |
 | --- | --- |
 | Responsiveness | One launcher open/close warm-up and five measured pairs. The controller searches for the installed scene and verifies its receipt, account and distinct visible marker. Show-desktop must hide and restore the original scene. Alt+Tab must show a change while Alt is held and transfer focus between two identified processes. Escape must close the window menu and restore focus. |
-| Motion | An accepted system move and resize follow fixed pointer paths. At least three distinct geometries and at least 80 pixels of displacement are required. Meta and Escape must open and close the shell's launcher panel. Snap left/right and maximize must change the window. Restore starts from a captured maximized window. The workspace round trip must return to the original topology. |
+| Motion | An accepted system move and resize follow fixed pointer paths with at least 80 pixels of displacement. Timing requires three distinct geometries. Meta and Escape must open and close the shell's launcher panel. Snap left/right and maximize must change the window. Restore starts from a captured maximized window. The workspace round trip must return to the original topology. |
 | Slow applications | Each of four loads gets a fresh unloaded control and a loaded run of launcher open, launcher close and drag. All 24 sequences must be present in their fixed order. |
 
 The first two images establish a pre-action baseline. The controller requests
@@ -48,10 +48,48 @@ Launcher and switcher detection requires at least 12 changed samples on the
 32 × 18 RGB grid. The smaller window menu requires four samples on both
 opening and closing. A sample changes when the sum of absolute RGB differences
 exceeds 30. A panel must stay open until Escape and return to the closed
-baseline. Movement timing uses the identified window's position or size from
-the button press. Background changes and pointer placement cannot establish
-a window response. The restoration interval starts with the second command,
-after the controller has observed the maximized window.
+baseline. P3 v9 times window position or size from the first displacement.
+A separate worker issues nine moves on a monotonic schedule. The first is
+due 100 ms after the button press and the rest follow every 75 ms. Each
+receipt must start at or after its deadline and finish within 35 ms. The
+last two captures must begin after the last move and agree at the requested
+destination within two physical pixels per axis. The button is released
+after capture. The fixed path keeps input speed independent of capture cost.
+Background changes and pointer placement cannot establish a window response.
+The restoration interval starts with the second command, after the controller
+has observed the maximized window.
+
+### When capture misses the trajectory
+
+For a B2 drag or resize and each B3 drag, v9 checks for an initial,
+intermediate and final geometry. A capture just after the first displacement
+can still show the origin while the display processes the move. An unchanged
+capture only establishes a missed intermediate state if it starts at least
+one scheduled step (75 ms) after the first displacement receipt ends and
+finishes by the start of the last displacement. If such a capture exists
+and only the two endpoints appear, the action fails. An earlier capture
+that already shows movement still counts for response timing.
+
+Reaching the destination before the last move or leaving it after arrival
+invalidates the action even if the captures include intermediate positions.
+V9 checks each capture against the requested position or size with the same
+two-pixel tolerance per axis. Settling within that range cannot establish
+an intermediate position, a reversal or a pause. The stable suffix still
+requires exact agreement with the final geometry for at least two captures.
+When the captures leave the trajectory unresolved, the verified destination
+can still establish displacement.
+The action records `movement_observation` as `endpoint-only` when no
+intermediate geometry was observed. All gesture, identity, distance,
+stable destination and release checks still apply.
+
+For example, a 5–15 ms capture can show the origin when the display
+responds after 20 ms. With 750 ms between captures the next one is already
+past the last move. Neither image establishes the trajectory. V9 leaves
+response, stable-state timing, pause and repeat count unavailable, records
+the gaps and omits the corresponding loaded-minus-control differences.
+A single observed intermediate geometry supports timing but leaves pause
+and repeat count unavailable. Replay applies the same checks to v9 traces.
+Earlier released methods keep their original capture timing rules.
 
 ## Shell panel motion
 
@@ -154,9 +192,28 @@ The explicit and implicit producers request 150 ms of work, keep their
 exposed color static and must show pending acquire synchronization at the
 client flush. Read `gpu_duration_ms.p50` for achieved job time. The admission
 range is 75–225 ms. The separate CPU and GPU contention cases must show
-continued progress across the observation window. The GPU case requires
+continued progress across the observation window. V9 checks each loaded
+action separately as well. At least two counter samples must fall inside
+the action. Delayed producers need both a commit and visible feedback
+during the action. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
+
+For the v9 drag, work during the capture window alone cannot qualify a
+load. The producer can stall for the full 600 ms movement while the capture
+tool keeps sampling the stable tail. At least one GPU job or one pair of
+successive counter readings from the same worker must show work between
+the end of the first displacement receipt and the start of the last.
+Subtract the time available outside the gesture from the measured work,
+allowing 1 ms for GPU timestamp uncertainty. A positive remainder proves
+overlap even when the counters are sampled only every 500 ms. A late
+completion read by itself cannot establish overlap.
+For CPU work, count all the time outside the gesture from just before
+the first CPU clock read to just after the second. This includes any
+delay while a worker is descheduled during a read. Earlier development
+builds without the second timestamp cannot qualify a v9 load.
+Replay also checks that work and elapsed time agree in each pair of
+samples, using the [same counter checks as P2](README.md#p2-neutral-client-measurements).
 
 For each B3 control and load, v6 and v7 check the visual change on opening and
 the return to baseline on closing. It requires the scene to lose native
@@ -174,10 +231,10 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v6 archives retain their original timing, load calculations
+Historical v1–v7 archives retain their original timing, load calculations
 and pixel detectors. V4 introduced the interval differences also used in v5 through v7.
 Older v3 differences of upper bounds carry less information. An offline
-audit can reopen a complete v4, v5 or v6 matrix. Resume and release comparisons
+audit can reopen a complete v4, v5, v6 or v7 matrix. Resume and release comparisons
 require matching instruments and methods in every block.
 
 ## Reopening a private observation

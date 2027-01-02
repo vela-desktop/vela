@@ -58,7 +58,7 @@ def fake_result(phase, track, *, unsupported=None, value=10):
                                             distribution)
         if phase in ("motion", "slow-apps"):
             sample["motion"] = {"presentation_intervals_ms": distribution, "submission_to_presentation_ms": distribution,
-                                "presented": 600, "discarded": 0, "gaps_over_1_5_refresh_periods": 2}
+                                "presented": 600, "submitted": 600, "discarded": 0, "gaps_over_1_5_refresh_periods": 2}
         if phase == "slow-apps" and name in ("explicit", "implicit"):
             sample["producer"] = copy.deepcopy(producer)
         if phase == "slow-apps" and name in ("cpu", "gpu"):
@@ -82,7 +82,9 @@ def fake_result(phase, track, *, unsupported=None, value=10):
 def fixture(*, fast=True, phases=None, targets=("vela", "plasma"), unsupported=None, sync=False, environment=None):
     context = {"uid": 1001, "corpus_inventory": {},
                "environment": {"kernel": "test", "packages": {"status": "observed", "manager": "rpm",
-                                                             "versions": {"glibc": "2.42-1"}}},
+                                                             "versions": {"glibc": "2.42-1", "qt6-qtbase": "6.10",
+                                                                          "libwayland-client": "1.24",
+                                                                          "mesa-vulkan-drivers": "26.3"}}},
                "targets": {t: {"components": {"shell": {"sha256": "1" * 64}}} for t in targets},
                "launcher_files": {"tool": "a" * 64}}
     if environment is not None:
@@ -227,6 +229,27 @@ class Coverage(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(BenchError):
                 suite.summarize(plan, blocks)
 
+    def test_reopen_complete_p2_v4_schedule_but_reject_mixed_methods_and_specs(self):
+        for fault in (None, "mixed", "spec"):
+            plan, blocks = fixture(fast=False, phases=["motion"])
+            spec = measurements.SPEC_V4
+            execution = plan["execution"]
+            for rows in (plan["blocks"], execution["blocks"], blocks):
+                for block in rows:
+                    if block["track"] != "client" or (fault == "mixed" and block["target"] == "vela"):
+                        continue
+                    block.update(workload=spec["version"], measurement_spec=measurements.SPEC if fault == "spec" else spec)
+                    if "audit" in block:
+                        block["audit"]["measurements"].update(method=spec["version"], spec=spec)
+            execution.pop("fingerprint")
+            execution["fingerprint"] = fingerprint(execution)
+            with self.subTest(fault=fault):
+                if fault is None:
+                    self.assertTrue(suite.summarize(plan, blocks)["selection_complete"])
+                else:
+                    with self.assertRaisesRegex(BenchError, "fixed desktop-suite matrix"):
+                        suite.summarize(plan, blocks)
+
     def test_environment_loader_identity_and_mixed_workload_cannot_be_substituted(self):
         for change in ("context", "profile", "mixed", "instrument"):
             plan, blocks = fixture(fast=False, phases=["motion"])
@@ -269,6 +292,28 @@ class ArchiveComparison(unittest.TestCase):
                          stage="done", execution_complete=True, resolved_conditions={"mode": "native"})
         self.right = copy.deepcopy(self.left)
         self.right["run_id"] = "b"*32
+
+    def test_compare_matches_actual_order_of_accepted_attempts(self):
+        blocks = self.left["blocks"]
+        for i, block in enumerate(blocks):
+            block["pilot_run_id"] = f"{i:032x}"
+        events = [dict(event="block-start", block={"id": b["id"]}, pilot_run_id=b["pilot_run_id"]) for b in blocks]
+        self.left["execution_order"] = campaign.execution_order(blocks, events)
+        retry = [dict(events[0], pilot_run_id="a"*32), *events[1:], events[0]]
+        self.right["execution_order"] = campaign.execution_order(blocks, retry)
+        self.assertEqual(self.right["execution_order"][-1], blocks[0]["id"])
+        self.assertFalse(compare_results(self.left, self.right)["performance_comparison_available"])
+        with self.assertRaisesRegex(BenchError, "every completed"):
+            campaign.execution_order(blocks, events[:-1])
+        with self.assertRaisesRegex(BenchError, "Ambiguous"):
+            campaign.execution_order(blocks, [*events, events[0]])
+
+    def test_shared_partial_runtime_cannot_qualify_release_deltas(self):
+        for archive in (self.left, self.right):
+            archive["plan"]["context"]["environment"]["packages"]["versions"] = {"glibc": "2.42-1"}
+        result = compare_results(self.left, self.right, target="vela")
+        self.assertFalse(result["performance_comparison_available"])
+        self.assertFalse(result["targets"]["vela"]["metrics"])
 
     def test_external_vela_update_allows_matched_metrics_and_surfaces_artifact_change(self):
         self.right["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "9"*64
@@ -505,6 +550,44 @@ class SuiteCampaign(unittest.TestCase):
         self.assertEqual(report.read_text(), "last good report")
         self.assertEqual(explorer.read_bytes(), original[1])
 
+    def test_early_v11_collector_deltas_must_match_recomputed_values(self):
+        def with_collector(host, targets, **options):
+            self.fake_begin(host, targets, **options)
+            path = self.layout.base / "pilots" / options["run_id"] / "fixture.json"
+            result = read_json(path)
+            idle = result["scenarios"]["idle"]["resources"]
+            idle.update(collector_cpu_seconds=1 if targets[0] == "vela" else 2, collector_children_cpu_seconds=.5)
+            atomic_json(path, result)
+
+        self.begin.side_effect = with_collector
+        def early_total(row):
+            return series_default(row) and not row["metric"].startswith("collector_")
+
+        series_default = series.idle_total
+        with patch.object(series, "idle_total", early_total):
+            self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+            directory = self.export()
+        summary = read_json(directory / "summary.json")
+        old = summary["desktop_comparison"]["differences"]
+        totals = [row for row in old if series.idle_total(row)]
+        self.assertEqual(len(totals), 2)
+        current = campaign.read_export(directory)["desktop_comparison"]["differences"]
+        self.assertEqual(current, [row for row in old if not series.idle_total(row)])
+
+        for fault in ("partial", "changed"):
+            altered = copy.deepcopy(summary)
+            rows = altered["desktop_comparison"]["differences"]
+            if fault == "partial":
+                rows.remove(totals[0])
+            else:
+                rows[rows.index(totals[0])]["right_minus_left"] = 42
+            atomic_json(directory / "summary.json", altered)
+            manifest = read_json(directory / "manifest.json")
+            manifest["files"]["summary.json"] = file_hash(directory / "summary.json")
+            atomic_json(directory / "manifest.json", manifest)
+            with self.subTest(fault=fault), self.assertRaisesRegex(BenchError, "five-family"):
+                campaign.read_export(directory)
+
     def test_activity_in_rehashed_summary_and_checkpoint_must_match_pilot(self):
         from vela_bench import activity
 
@@ -665,6 +748,37 @@ class SuiteCampaign(unittest.TestCase):
         next((root / "blocks").glob("*/complete.json")).unlink()
         with self.assertRaisesRegex(BenchError, "Missing completion"):
             campaign.latest(self.layout, run_id=run)
+
+    def test_orphaned_execution_cannot_receive_cancellation_or_claim_live_status(self):
+        self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+        run = campaign.latest(self.layout)["run_id"]
+        root = self.layout.base / "campaigns" / run
+        manifest = read_json(root / "manifest.json")
+        # A crash can leave the last running checkpoint and active pointer
+        # in place. Even another campaign/export holding the global lock
+        # cannot establish that this particular coordinator is still alive.
+        atomic_json(root / "manifest.json", dict(manifest, stage="running"))
+        with campaign.campaign_lock(self.layout):
+            status = campaign.running_progress(self.layout, run)
+            self.assertEqual(status["stage"], "orphaned")
+            with self.assertRaisesRegex(BenchError, "coordinator"):
+                campaign.request_cancel(run, self.layout)
+        self.assertFalse(list(root.glob("cancel-*.json")))
+        pilot = self.layout.base / "pilots" / ("f" * 32)
+        pilot.mkdir()
+        atomic_json(self.layout.base / "active.json", {"run_id": pilot.name})
+        for workers, owner in ((None, run), (BenchError("running"), run), (None, "d" * 32)):
+            atomic_json(pilot / "state.json", {"stage": "restoring", "campaign_run_id": owner})
+            out = io.StringIO()
+            with (self.subTest(workers=workers), patch.object(cli, "require_root"),
+                  patch.object(cli, "require_current_launcher"), patch.object(cli, "trusted"),
+                  patch("vela_bench.pilot.trusted"),
+                  patch.object(cli, "Layout", return_value=self.layout), contextlib.redirect_stdout(out),
+                  patch.object(cli, "require_workers_stopped", side_effect=workers)):
+                self.assertEqual(cli.live_checkpoint(SimpleNamespace(command="status", run_id=run, json=True)), 1)
+                status = json.loads(out.getvalue())
+                self.assertEqual(status["workers_stopped"], workers is None)
+                self.assertEqual("recover" in status["action"], workers is None and owner == run)
 
     def test_incomplete_coverage_is_a_nonzero_exit_with_a_reopenable_report(self):
         self.unsupported = "qt-xwayland"
@@ -881,11 +995,12 @@ class LiveCLI(unittest.TestCase):
     def test_running_status_displays_mode_and_planned_repetitions(self):
         for fast, mode, repetitions in ((True, "fast", 1), (False, "normal", 3)):
             plan = fixture(fast=fast, phases=["overhead"])[0]
-            manifest = {"stage": "running", "checkpoint_count": 0}
+            manifest = {"stage": "running", "checkpoint_count": 0, "execution_id": "2" * 32}
             block = plan["blocks"][0]["id"]
             manifest["progress"] = {"block": block, "target_version": "test", "attempt": 1,
                                     "elapsed_seconds": 60, "estimated_remaining_seconds": 300}
             with (self.subTest(mode=mode), patch.object(campaign, "campaign_header", return_value=(plan, manifest)),
+                  patch.object(campaign, "_coordinator_alive", return_value=True),
                   patch.object(campaign, "latest", side_effect=AssertionError("full audit"))):
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):

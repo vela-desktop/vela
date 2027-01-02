@@ -63,7 +63,7 @@ def frames(kind='launcher-open'):
             if kind=='desktop-hide':
                 markers=[]
             if kind=='drag':
-                markers[0]['x']+=20*(i-1)
+                markers[0]['x'] += (0, 36, 54, 72, 108, 126, 144, 162, 162, 162)[i-2]
         if kind=='desktop-restore':
             if i<2:
                 markers=[]
@@ -77,10 +77,12 @@ def actions(kind='launcher-open', *, width=1280, height=720):
     if kind == 'drag':
         path = drag_path({'x': 32, 'y': 32}, width, height)
         commands = [path[0], 'down', *path[1:], 'up']
+        times = [211, 215, *(316 + i*75 for i in range(9)), 1211]
     else:
         commands = {'launcher-open': ['launcher'], 'desktop-hide': ['desktop'], 'desktop-restore': ['desktop']}[kind]
-    return [{'event':'injected','command':c,'before_monotonic_ns':211_000_000+i*100_000_000,
-             'after_monotonic_ns':212_000_000+i*100_000_000} for i,c in enumerate(commands)]
+        times = [211]
+    return [{'event':'injected','command':c,'before_monotonic_ns':t*1_000_000,
+             'after_monotonic_ns':(t+1)*1_000_000} for c,t in zip(commands,times,strict=True)]
 
 
 class DesktopObservation(unittest.TestCase):
@@ -93,6 +95,9 @@ class DesktopObservation(unittest.TestCase):
                        "first_observed_response_lower_ms": 1, "first_observed_response_upper_ms": 81}
             actions.append(dict(id=name, kind="launcher-open" if count is None else "launcher-close",
                                 metrics=metrics, captures=[{"image_file": "sample.png"}]))
+        actions.append(dict(id="window-drag", kind="drag", captures=[{"image_file": "sample.png"}],
+                            metrics={"distance_pixels": 162, "movement_observation": "endpoint-only",
+                                     "longest_observed_unchanged_interval_upper_ms": None}))
         data = dict(execution_mode="observe", run_id="a"*32, stage="done", selection_complete=True,
                     qualification={"status": "not-requested"}, plan={}, blocks=[], families={},
                     observations=[dict(id="motion-vela-r1", phase="motion", result={"actions": actions})])
@@ -100,6 +105,8 @@ class DesktopObservation(unittest.TestCase):
             render_export(Path("/unused"), data)
         html = write.call_args.args[1]
         self.assertIn("Too few intermediate samples", html)
+        self.assertIn("Destination verified · trajectory unobserved · 162.0 physical pixels", html)
+        self.assertNotIn("Identified movement", html)
         self.assertEqual(html.count("Unchanged adjacent observations 0"), 1)
         self.assertEqual(html.count("Longest observed pause upper bound 0.0 ms"), 1)
         self.assertEqual(html.count("Maximum capture gap 133.0 ms"), 2)
@@ -313,7 +320,8 @@ class DesktopObservation(unittest.TestCase):
             self.assertEqual(read_json(directory/'vela-desktop.json'),result)
             self.assertEqual(len(list(directory.glob('vela-desktop-window-drag-*.png'))),12)
 
-    def run_fake_base(self, directory, *, failing_unit=None, exit_code=0, stop=None, phase=None):
+    def run_fake_base(self, directory, *, failing_unit=None, exit_code=0, stop=None, phase=None,
+                      health=None, before_input=None):
         import subprocess
         import sys
         from types import SimpleNamespace
@@ -331,9 +339,37 @@ class DesktopObservation(unittest.TestCase):
                     raise HostOperationError(command, 1, '', 'show timed out')
                 return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
         observe = desktop.run_observation if phase else run_observation
+        record = {'uid': 1001, 'gid': 1001}
+        if before_input:
+            record['before_input'] = before_input
         with patch('vela_bench.desktop_base.stop_process', side_effect=stop) if stop else nullcontext():
-            return observe(Host(), {'uid': 1001, 'gid': 1001}, directory, 'vela', Layout(directory),
-                           {'primary': 'HEADLESS-1', 'mode': {'width': 1280, 'height': 720}}, phase or 'motion', lambda: None)
+            return observe(Host(), record, directory, 'vela', Layout(directory),
+                           {'primary': 'HEADLESS-1', 'mode': {'width': 1280, 'height': 720}}, phase or 'motion',
+                           health or (lambda: None))
+
+    def test_base_drag_session_loss_cancels_worker_move_and_releases_button(self):
+        from threading import Event, current_thread
+        worker_check, stop = Event(), Event()
+        capture_thread = current_thread()
+        pressed = False
+        def before_input():
+            nonlocal pressed
+            if current_thread() is capture_thread:
+                pressed = True
+            else:
+                worker_check.set()
+                stop.wait(3)
+
+        def health():
+            if pressed:
+                self.assertTrue(worker_check.wait(3))
+                raise BenchError('session lost during drag')
+
+        with tempfile.TemporaryDirectory() as tmp, patch('vela_bench.desktop_base.Event', return_value=stop):
+            result = self.run_fake_base(Path(tmp), health=health, before_input=before_input)
+        self.assertIn('session lost during drag', result['failures'])
+        self.assertEqual([r['command'] for r in result['actions'][0]['injections']],
+                         [actions('drag')[0]['command'], 'down', 'up'])
 
     def test_invalid_input_identity_preserves_failed_observation(self):
         from vela_bench.archive import read_json
@@ -364,6 +400,39 @@ class DesktopObservation(unittest.TestCase):
         self.assertEqual(action['error'], 'Desktop capture failed')
         self.assertIn('show timed out', action['cleanup_error'])
         self.assertEqual(len(action['captures']), 12)
+
+    def test_base_and_extended_drag_save_both_capture_and_release_errors(self):
+        from vela_bench import desktop_base
+        from vela_bench.archive import read_json
+
+        script = FAKE_DESKTOP.replace("'markers':", "'rectangles':{str(0x715000):[16,16,640,360]},'markers':")
+        pulse = desktop_base.DesktopInput.pulse
+        for phase in (None, 'slow-apps'):
+            pressed = False
+
+            def inject(stream, command, *args, **kwargs):
+                nonlocal pressed
+                if command == 'up':
+                    raise BenchError('release unavailable')
+                receipt = pulse(stream, command, *args, **kwargs)
+                if command == 'down':
+                    pressed = True
+                return receipt
+
+            def health():
+                if pressed:
+                    raise BenchError('capture interrupted')
+
+            with (self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp,
+                  patch(__name__ + '.FAKE_DESKTOP', script), patch.object(desktop.Controller, 'start'),
+                  patch.object(desktop.Controller, 'simple'), patch.object(desktop_base.DesktopInput, 'pulse', inject)):
+                self.run_fake_base(Path(tmp), health=health, phase=phase)
+                saved = read_json(Path(tmp) / 'vela-desktop.json')
+                self.assertEqual(saved['status'], 'failed')
+                self.assertEqual(saved['uinput_cleanup'], 'passed')
+                expected = ['capture interrupted', 'Pointer release failed: release unavailable']
+                self.assertEqual(saved['actions'][0]['error'].splitlines(), expected)
+                self.assertEqual(saved['failures'][0].splitlines(), expected)
 
     def test_a_child_that_outlives_kill_does_not_stop_the_rest_of_cleanup(self):
         import subprocess
@@ -647,8 +716,8 @@ class ObservationCampaign(unittest.TestCase):
         self.assertEqual(read_export(output),data)
         report_html=(output/'report.html').read_text()
         self.assertIn('First observed response:',report_html)
-        self.assertEqual(report_html.count('200.0 physical pixels'), 2)
-        self.assertNotIn('physical pixels; 200.0 physical pixels',report_html)
+        self.assertEqual(report_html.count('162.0 physical pixels'), 2)
+        self.assertNotIn('physical pixels; 162.0 physical pixels',report_html)
         self.assertTrue(all(o['calibrate'] and o['controlled'] for o in self.options))
         # Rehash the edited derived file: a fresh hash cannot substitute for
         # recomputing geometry from the recorded captures.

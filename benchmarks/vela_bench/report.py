@@ -10,7 +10,7 @@ import re
 
 from . import BenchError
 from .archive import atomic_json, atomic_text, inspect_archive, read_json
-from .discovery import runtime_packages_observed
+from .discovery import runtime_inventory, runtime_packages_observed
 from .model import MEASUREMENTS, canonical
 from .suite import APPLICATION_MISMATCH, application_identities, consistent_application
 
@@ -104,7 +104,7 @@ def _conditions(data):
     # The account ownership token is local administrative bookkeeping. The
     # accounting boundary, installed tools, session policy and UID are material.
     return {"environment": context.get("environment"), "resolved_conditions": data.get("resolved_conditions"),
-            "load_devices": data.get("load_devices", {}),
+            "load_devices": data.get("load_devices", {}), "execution_order": data.get("execution_order"),
             "local_application": application_identities(plan, data["blocks"]),
             "display_policy": schedule.get("display_policy"), "scenario_revision": plan.get("scenario_revision"),
             "profiles": {b["id"]: _comparison_profile(b.get("profile")) for b in data["blocks"]},
@@ -213,6 +213,11 @@ OVERVIEW = {
     ("scaling", "platform", "175-snap-left", "offscreen_fraction"): "175% · left snap offscreen share",
     ("scaling", "platform", "175-snap-right", "offscreen_fraction"): "175% · right snap offscreen share",
     ("overhead", "platform", "active-animation", "cpu_percent_one_logical_cpu"): "Animation CPU",
+    ("overhead", "platform", "active-animation", "elapsed_seconds"): "Animation sampling window",
+    ("overhead", "platform", "active-animation", "cpu_seconds"): "Animation CPU time",
+    ("overhead", "platform", "active-animation", "workload/presented"): "Animation frames presented",
+    ("overhead", "platform", "active-animation", "workload/discarded"): "Animation frames discarded",
+    ("overhead", "platform", "active-animation", "cpu_ms_per_presented_frame"): "Animation CPU per presented frame",
 }
 
 
@@ -229,20 +234,46 @@ def frame_rates(data):
                 or block["phase"] not in ("motion", "slow-apps")):
             continue
         for scenario, sample in block["audit"]["measurements"]["scenarios"].items():
-            intervals = sample["motion"]["presentation_intervals_ms"]
-            if intervals.get("mean", 0) > 0:
+            motion = sample["motion"]
+            intervals = motion["presentation_intervals_ms"]
+            # The first/last visible interval excludes leading and trailing losses.
+            # Report coverage and the entire commit-to-feedback observation too.
+            def add(metric, unit, value, samples):
+                rates.append(dict(phase=block["phase"], track="client", target=block["target"], scenario=scenario,
+                                  metric="motion/" + metric, interval=False, unit=unit,
+                                  blocks=[dict(repetition=block["repetition"], value=value, samples=samples)]))
+            add("presented_fraction", "fraction", motion["presented"] / motion["submitted"], motion["submitted"])
+            if "window_monotonic_ns" in motion:
+                first, last = motion["window_monotonic_ns"]
+                if last > first:
+                    add("observation_seconds", "s", (last-first)/1e9, motion["submitted"])
+            if intervals.get("mean", 0) > 0 and intervals["samples"] >= 100:
                 # The reciprocal of the mean interval is the interval count
                 # divided by the time between the first and last presentations.
-                value = dict(repetition=block["repetition"], value=1000 / intervals["mean"],
-                             samples=intervals["samples"])
-                rates.append(dict(phase=block["phase"], track="client", target=block["target"], scenario=scenario,
-                                  metric="motion/effective_fps", interval=False, unit="fps", blocks=[value]))
+                add("effective_fps", "fps", 1000 / intervals["mean"], intervals["samples"])
     return combine_series([rates])
+
+
+def _legacy_animation_costs(data):
+    """Enrich older block reports without changing their archived series."""
+    from .platform_workloads import SESSION_VERSIONS
+    from .series import animation_cost, combine_series
+    rows = []
+    for block in data["blocks"]:
+        if (block["status"] != "complete" or block["phase"] != "overhead"
+                or block.get("workload") not in SESSION_VERSIONS[:-1]):
+            continue
+        sample = block["audit"]["measurements"]["scenarios"]["active-animation"]
+        if cost := animation_cost(sample["resources"]):
+            value = dict(repetition=block["repetition"], value=cost.value, samples=cost.samples)
+            rows.append(dict(phase="overhead", track="platform", target=block["target"], scenario="active-animation",
+                             metric=cost.name, interval=False, unit=cost.unit, blocks=[value]))
+    return combine_series([rows])
 
 
 def measured_series(data):
     """Archived statistics plus the derived frame rate, for every table and view."""
-    return data["series"] + frame_rates(data)
+    return data["series"] + frame_rates(data) + _legacy_animation_costs(data)
 
 
 def _with_relative_rates(rows):
@@ -253,12 +284,12 @@ def _with_relative_rates(rows):
 
 def desktop_differences(data):
     """Only an eligible pair of desktops has differences, including the derived rate."""
-    from .series import contrasts
-    if not data["performance_comparison_available"]:
+    from .series import contrasts, idle_total
+    if not data["performance_comparison_available"] or not _packages_observed(data):
         return []
-    pair, rates = data["desktop_comparison"], frame_rates(data)
+    pair, rates = data["desktop_comparison"], frame_rates(data) + _legacy_animation_costs(data)
     rows, _ = contrasts(rates, rates, pair["left"], pair["right"], data["planned_repetitions"])
-    return pair["differences"] + _with_relative_rates(rows)
+    return [r for r in pair["differences"] if not idle_total(r)] + _with_relative_rates(rows)
 
 
 def _snapshot(data, target):
@@ -320,6 +351,7 @@ def condition_changes(rows):
 
 def compare_results(left, right, *, target=None):
     """Compare already reopened exports. Only the chosen artifact may vary."""
+    from .energy import accepted_power_readings
     from .series import contrasts
     identity = [d["plan"]["context"]["targets"] for d in (left, right)]
     shared = set(identity[0]) & set(identity[1])
@@ -327,6 +359,9 @@ def compare_results(left, right, *, target=None):
         raise BenchError("The requested target must occur in both archives")
     conditions = [_conditions(side) for side in (left, right)]
     changed = differences(*conditions)
+    a, b = (accepted_power_readings(side["blocks"]) for side in (left, right))
+    for name in sorted(a.keys() & b.keys()):
+        changed.extend(differences(a[name], b[name], f"observed_power_sources.{name}"))
     artifact_changes = differences(*identity, "targets")
     diagnostics = []
     if left["run_id"] == right["run_id"]:
@@ -346,7 +381,10 @@ def compare_results(left, right, *, target=None):
            or not d["plan"]["context"].get("launcher_files") for d in (left, right)):
         diagnostics.append("Missing runtime, hardware or instrument identity")
     if not all(_packages_observed(d) for d in (left, right)):
-        diagnostics.append("Runtime package inventory was unavailable")
+        if any(runtime_inventory(d["plan"]["context"].get("environment") or {}) == "partial" for d in (left, right)):
+            diagnostics.append("Partial runtime inventory. Require Qt, Wayland and graphics package versions")
+        else:
+            diagnostics.append("Runtime package inventory was unavailable")
     # Individually accepted campaigns can still illustrate their own observations
     # if an update changed the environment. Never pair these as performance deltas.
     show_context = bool(changed) and not diagnostics

@@ -19,7 +19,8 @@ class HistoricalDesktopMethods(unittest.TestCase):
     def test_archive_binds_native_scene_method_to_observation_version(self):
         ready = dict(event='scene-ready', protocol='wayland', width=640, height=360)
         for version in desktop.EXTENDED_VERSIONS:
-            expected = 'native-desktop-scene-v3' if version == desktop.VERSION else 'native-desktop-scene-v2'
+            expected = ('native-desktop-scene-v3' if version in (desktop.SPEC_V7['version'], desktop.VERSION)
+                        else 'native-desktop-scene-v2')
             for method in ('native-desktop-scene-v2', 'native-desktop-scene-v3'):
                 state = dict(source(1, 1), method=method)
                 with self.subTest(version=version, method=method):
@@ -52,7 +53,8 @@ class HistoricalDesktopMethods(unittest.TestCase):
     def test_old_suites_are_readable_but_mixed_methods_are_rejected(self):
         for left, right in ((desktop.SPEC_V4, desktop.SPEC_V4), (desktop.SPEC_V5, desktop.SPEC_V5),
                             (desktop.SPEC_V6, desktop.SPEC_V6), (desktop.SPEC_V4, desktop.SPEC_V5),
-                            (desktop.SPEC_V5, desktop.SPEC_V6), (desktop.SPEC_V6, desktop.SPEC)):
+                            (desktop.SPEC_V5, desktop.SPEC_V6), (desktop.SPEC_V6, desktop.SPEC),
+                            (desktop.SPEC_V7, desktop.SPEC_V7), (desktop.SPEC_V7, desktop.SPEC)):
             plan, _ = fixture(phases=['motion'])
             schedule = plan['execution']
             for matrix in (schedule['blocks'], plan['blocks']):

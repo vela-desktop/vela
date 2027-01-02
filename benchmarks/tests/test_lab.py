@@ -321,6 +321,24 @@ class PrivateLab(unittest.TestCase):
         self.assertEqual(self.launch.call_count, 1)
         self.assertEqual(list(lab.verify(self.folder)["failed"]), ["controls-vela-r1"])
 
+    def test_resume_rebuilds_missing_partial_summary_without_repeating_unsupported_work(self):
+        def partial(block, *args, **kwargs):
+            result = self.fake_audit(block, *args, **kwargs)
+            if block["track"] == "client":
+                result["primary_complete"] = False
+                result["case_status"][block["primary_cases"][0]] = "unsupported"
+            return result
+
+        self.check.side_effect = partial
+        self.assertEqual(self.fresh(), 1)
+        (self.folder / "summary.json").unlink()
+        (self.folder / "report.html").unlink()
+        self.launch.reset_mock()
+        self.assertEqual(lab.main(["--resume", str(self.folder)]), 1)
+        self.launch.assert_not_called()
+        self.assertFalse(lab.verify(self.folder)["virtual_matrix_complete"])
+        self.assertTrue((self.folder / "report.html").exists())
+
     def test_identity_change_and_incompatible_summary(self):
         self.assertEqual(self.fresh(), 0)
         self.identity.return_value = {"source_fingerprint": "changed"}
