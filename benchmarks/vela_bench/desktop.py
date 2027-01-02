@@ -781,7 +781,7 @@ def _require_drag_work(rows, mode, injections):
                 continue
             worker = sample.get('worker')
             before = previous.get(worker)
-            if before and overlaps(before['monotonic_ns'], sample['monotonic_ns'], sample[counter] - before[counter]):
+            if before and overlaps(before['monotonic_ns'], contention.sample_end(sample), sample[counter] - before[counter]):
                 return
             previous[worker] = sample
     device = 'CPU' if mode == 'cpu' else 'GPU'

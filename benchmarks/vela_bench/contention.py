@@ -62,6 +62,14 @@ def ready(rows,kind,uid):
     return seen==set(range(len(meta['workers'])))
 
 
+def sample_end(row, *, interior=True):
+    """Latest possible time of the counter read in current methods."""
+    stamp = integer(row, 'monotonic_ns', 1)
+    if interior and row['event'] == 'cpu-load-sample':
+        return integer(row, 'observed_monotonic_ns', stamp)
+    return stamp
+
+
 def bounds(rows, window, keys, *, verify_progress, interior=False):
     if len(rows)<2:
         raise BenchError('Insufficient contention progress samples')
@@ -72,8 +80,9 @@ def bounds(rows, window, keys, *, verify_progress, interior=False):
             raise BenchError('Lost/reordered contention samples')
         stamp=integer(row,'monotonic_ns',1)
         if previous is not None:
-            gap=stamp-previous['monotonic_ns']
-            if not 0<gap<=SPEC['maximum_sample_gap_ns']:
+            gap=sample_end(row, interior=interior)-previous['monotonic_ns']
+            if (stamp <= previous['monotonic_ns'] or stamp < sample_end(previous, interior=interior)
+                    or gap > SPEC['maximum_sample_gap_ns']):
                 raise BenchError('Contention progress gap')
             for key in keys:
                 if integer(row,key)<previous[key]:
@@ -99,15 +108,15 @@ def bounds(rows, window, keys, *, verify_progress, interior=False):
             for key in keys:
                 integer(row,key)
         previous=row
-    if rows[0]['monotonic_ns']>window[0] or rows[-1]['monotonic_ns']<window[1]:
+    if sample_end(rows[0], interior=interior)>window[0] or rows[-1]['monotonic_ns']<window[1]:
         raise BenchError('Contention did not cover the complete input/motion window')
     if interior:
         # External samples include work before or after a short desktop action.
         # Coverage was checked above. Compute achieved load strictly inside.
-        samples = [row for row in rows if window[0] <= row['monotonic_ns'] <= window[1]]
+        samples = [row for row in rows if window[0] <= row['monotonic_ns'] and sample_end(row) <= window[1]]
         if len(samples) < 2:
             raise BenchError('Insufficient contention samples inside the stimulus')
-        return samples[0], samples[-1], (samples[-1]['monotonic_ns'] - samples[0]['monotonic_ns']) / 1e9
+        return samples[0], samples[-1], (sample_end(samples[-1]) - samples[0]['monotonic_ns']) / 1e9
     # Historical methods enclose the window with the nearest external samples.
     before=max((row for row in rows if row['monotonic_ns']<=window[0]),key=lambda r:r['monotonic_ns'])
     after=min((row for row in rows if row['monotonic_ns']>=window[1]),key=lambda r:r['monotonic_ns'])
@@ -124,7 +133,7 @@ def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True, int
     result={'method':SPEC[kind]['method'],'kind':kind,'uid':uid,'window_monotonic_ns':window,
             'window_covered':True,'saturation_claimed':False,'capture':capture,'source':meta}
     samples=[r for r in rows if r.get('event')==kind+'-load-sample']
-    if any(integer(r,'monotonic_ns')>summary['monotonic_ns'] for r in samples):
+    if any(sample_end(r, interior=interior)>summary['monotonic_ns'] for r in samples):
         raise BenchError('Contention samples occur after completion')
     if kind=='cpu':
         if len(rows)!=len(samples)+2 or summary.get('workers_reaped')!=len(meta['workers']) or integer(summary,'end_request_monotonic_ns')<window[1]:

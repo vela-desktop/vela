@@ -208,6 +208,10 @@ Subtract the time available outside the gesture from the measured work,
 allowing 1 ms for GPU timestamp uncertainty. A positive remainder proves
 overlap even when the counters are sampled only every 500 ms. A late
 completion read by itself cannot establish overlap.
+For CPU work, count all the time outside the gesture from just before
+the first CPU clock read to just after the second. This includes any
+delay while a worker is descheduled during a read. Earlier development
+builds without the second timestamp cannot qualify a v9 load.
 Replay also checks that work and elapsed time agree in each pair of
 samples, using the [same counter checks as P2](README.md#p2-neutral-client-measurements).
 

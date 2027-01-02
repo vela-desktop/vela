@@ -727,8 +727,11 @@ def require_load_instruments(host, layout, setup, case):
         raise BenchError("Rebuild vela-slowgpu with Vulkan driver identity and refresh setup before measuring")
     if PRODUCER_ACQUIRE_EVIDENCE not in capabilities:
         raise BenchError("Installed GPU producer lacks verified acquire evidence at client flush. Rebuild and refresh setup")
-    if case != "observe" and "--timeout 1..240" not in host.run([str(cpu), "--help"], timeout=10).stdout:
+    cpu_help = host.run([str(cpu), "--help"], timeout=10).stdout
+    if case != "observe" and "--timeout 1..240" not in cpu_help:
         raise BenchError("Installed CPU helper lacks the bounded contention deadline. Rebuild and refresh setup")
+    if "cpu-clock-bracket-v1" not in cpu_help.split():
+        raise BenchError("Installed helper lacks timestamps around the CPU clock read. Rebuild and refresh setup")
 
 
 @contextmanager

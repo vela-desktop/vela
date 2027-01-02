@@ -57,13 +57,16 @@ static void worker(int index, int cpu, int gate, pid_t parent, size_t size)
         const int observedStop = stopping;
         uint64_t now = stamp(CLOCK_MONOTONIC);
         if (now - last >= 500000000ull || observedStop) {
+            // Bound the CPU clock read even if the worker is preempted here.
+            const uint64_t cpuTime = stamp(CLOCK_PROCESS_CPUTIME_ID);
+            const uint64_t observed = stamp(CLOCK_MONOTONIC);
             if (sched_getcpu() != cpu) _exit(1);
             char record[512];
             int n = snprintf(record, sizeof record,
                 "{\"event\":\"cpu-load-sample\",\"worker\":%d,\"pid\":%d,\"cpu\":%d,\"sequence\":%" PRIu64
                 ",\"chunks\":%" PRIu64 ",\"checksum\":\"%016" PRIx64 "\",\"cpu_time_ns\":%" PRIu64
-                ",\"monotonic_ns\":%" PRIu64 "}\n",
-                index, getpid(), cpu, ++sequence, chunks, value, stamp(CLOCK_PROCESS_CPUTIME_ID), now);
+                ",\"monotonic_ns\":%" PRIu64 ",\"observed_monotonic_ns\":%" PRIu64 "}\n",
+                index, getpid(), cpu, ++sequence, chunks, value, cpuTime, now, observed);
             if (n <= 0 || n >= (int)sizeof record || write(STDOUT_FILENO, record, (size_t)n) != n) _exit(1);
             last = now;
         }
@@ -76,7 +79,8 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         puts("Usage: vela-bench-cpuload --json --until-stdin-eof [--timeout 1..240]\n"
              "Fixed CPU contention: one pinned integer worker per allowed CPU, capped at 32; "
-             "110 s default deadline; EOF stops all owned workers.");
+             "110 s default deadline; EOF stops all owned workers.\n"
+             "CPU sampling method: cpu-clock-bracket-v1 (monotonic timestamps around each CPU clock read).");
         return 0;
     }
     if ((argc != 3 && argc != 5) || strcmp(argv[1], "--json") || strcmp(argv[2], "--until-stdin-eof") || !getuid()

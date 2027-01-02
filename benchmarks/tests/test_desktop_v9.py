@@ -467,6 +467,35 @@ class LoadWindows(unittest.TestCase):
                     rows[-1].update(submitted=5901, completed=5901)
                 desktop.load_evidence(rows, mode, self.actions(), 1001)
 
+    def test_cpu_work_after_the_drag_can_fit_in_the_clock_read_gap(self):
+        actions = self.actions()
+        moves = actions[-1]['injections']
+        # A single pair spans the drag. The trailing clock read takes 1 us.
+        # All work fits before and after the gesture, up to the last ns.
+        outside = (moves[2]['after_monotonic_ns'] - 7_000_000_000
+                   + 8_000_001_000 - moves[-2]['before_monotonic_ns'])
+        rows = [r for r in load_rows() if r.get('sequence') != 15]
+        for row in rows:
+            if row.get('sequence') == 14:
+                # The earlier read could have happened at the very start.
+                row['observed_monotonic_ns'] += 500
+            if row.get('sequence', 0) >= 16:
+                row['sequence'] -= 1
+                row['cpu_time_ns'] += outside - 900_000_000
+                if row['sequence'] == 15:
+                    row['observed_monotonic_ns'] += 1_000
+        with self.assertRaisesRegex(BenchError, 'drag:.*CPU work'):
+            desktop.load_evidence(rows, 'cpu', actions, 1001)
+        for row in rows:
+            if row.get('sequence') == 15:
+                row['observed_monotonic_ns'] -= 1
+        desktop.load_evidence(rows, 'cpu', actions, 1001)
+        for row in rows:
+            row.pop('observed_monotonic_ns', None)
+        desktop.load_evidence(rows, 'cpu', actions, 1001, method=desktop.SPEC_V7['version'])
+        with self.assertRaisesRegex(BenchError, 'observed_monotonic_ns'):
+            desktop.load_evidence(rows, 'cpu', actions, 1001)
+
     def test_aggregate_cannot_hide_a_weak_drag_load(self):
         for mode in ('cpu', 'gpu', 'explicit', 'implicit'):
             with self.subTest(mode=mode):

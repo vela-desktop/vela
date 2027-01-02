@@ -571,6 +571,12 @@ The versioned `p2-neutral-client-v5` workload fixes these samples for both modes
 - **CPU contention:** a fresh input/animation control, then the same tests while
   one integer worker runs on each allowed CPU, capped at 32 workers. Each worker
   records its pinned CPU, PID, work counters and kernel CPU time every 500 ms.
+  P2 v5 and P3 v9 require `cpu-clock-bracket-v1` before takeover. The helper
+  records `monotonic_ns` before the CPU clock read and `observed_monotonic_ns`
+  after it. Both timestamps must fit inside the stimulus for a sample to
+  count toward its load. The elapsed time runs from the first sample's
+  earliest timestamp to the last sample's latest timestamp. Rebuild
+  `vela-bench-cpuload` and refresh setup before collecting new data.
   The audit requires all workers to cover the measured window and achieve at
   least 25% CPU time per sampled wall interval. The V4 audit also checks for
   sustained work within the measured window. EOF must stop and reap them all.

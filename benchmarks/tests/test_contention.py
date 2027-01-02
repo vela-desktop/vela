@@ -22,7 +22,8 @@ def load_rows(kind='cpu',uid=1001):
         if kind=='cpu':
             for i in range(2):
                 rows.append({'event':'cpu-load-sample','worker':i,'pid':41+i,'cpu':i,'sequence':index,
-                'chunks':index*100,'checksum':'0123456789abcdef','cpu_time_ns':index*450_000_000,'monotonic_ns':stamp})
+                'chunks':index*100,'checksum':'0123456789abcdef','cpu_time_ns':index*450_000_000,
+                'monotonic_ns':stamp,'observed_monotonic_ns':stamp})
         else:
             rows.append({'event':'gpu-load-sample','sequence':index,'jobs':index*100,'gpu_time_ns':index*450_000_000,
                           'last_submit_ns':stamp-1_000_000,'monotonic_ns':stamp})
@@ -170,6 +171,44 @@ class ContentionMetrics(unittest.TestCase):
                 with self.assertRaisesRegex(BenchError, 'counter'):
                     contention.metrics(rows, kind, window, 1001, interior=True)
 
+    def test_cpu_clock_reads_must_be_ordered_and_finish_before_cleanup(self):
+        window = [1_000_000_000, 12_000_000_000]
+        for fault in ('missing', 'boolean', 'reversed', 'overlap', 'after-cleanup'):
+            rows = load_rows()
+            sample = rows[-2] if fault == 'after-cleanup' else rows[5]
+            if fault == 'missing':
+                del sample['observed_monotonic_ns']
+            else:
+                sample['observed_monotonic_ns'] = {
+                    'boolean': True, 'reversed': sample['monotonic_ns'] - 1,
+                    'overlap': rows[7]['monotonic_ns'] + 1,
+                    'after-cleanup': rows[-1]['monotonic_ns'] + 1,
+                }[fault]
+            with self.subTest(fault=fault):
+                contention.metrics(rows, 'cpu', window, 1001)
+                with self.assertRaises(BenchError):
+                    contention.metrics(rows, 'cpu', window, 1001, interior=True)
+
+    def test_cpu_counter_read_must_fit_entirely_inside_stimulus(self):
+        rows = load_rows()
+        window = [1_000_000_000, 1_500_000_000]
+        contention.metrics(rows, 'cpu', window, 1001, interior=True)
+        rows[5]['observed_monotonic_ns'] += 1
+        with self.assertRaisesRegex(BenchError, 'inside the stimulus'):
+            contention.metrics(rows, 'cpu', window, 1001, interior=True)
+        # A delayed clock read can also account for a larger CPU increment.
+        rows[5]['observed_monotonic_ns'] += 3_000_000
+        rows[5]['cpu_time_ns'] += 52_000_000
+        window[1] = rows[5]['observed_monotonic_ns']
+        result = contention.metrics(rows, 'cpu', window, 1001, interior=True)
+        self.assertEqual(result['workers'][0]['sampled_elapsed_seconds'], .503000001)
+        # A first read ending after the start cannot establish full coverage,
+        # even with two other samples entirely inside the window.
+        window[0] = rows[1]['monotonic_ns']
+        rows[1]['observed_monotonic_ns'] += 1
+        with self.assertRaisesRegex(BenchError, 'cover the complete'):
+            contention.metrics(rows, 'cpu', window, 1001, interior=True)
+
     def test_only_the_final_gpu_sample_can_repeat_a_completed_work_counter(self):
         for kind, sequence in (('cpu', 15), ('gpu', 15), ('cpu', 60)):
             rows = load_rows(kind)
@@ -253,8 +292,24 @@ class P2CampaignBinding(unittest.TestCase):
         from types import SimpleNamespace
         from vela_bench.campaign import execute
         with contextlib.redirect_stdout(io.StringIO()):
-            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1 pending-after-client-flush-v1')),
+            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1 pending-after-client-flush-v1 cpu-clock-bracket-v1')),
                 assume_yes=True,layout=self.layout,phases=['slow-apps'],fast=True,**options)
+
+    def test_slow_apps_require_bracketed_cpu_clock_before_any_takeover(self):
+        from types import SimpleNamespace
+        from vela_bench.campaign import require_load_instruments
+
+        gpu = ('--contention --desktop-load --timeout 1..240 gpu-timestamp-calibration-v1 '
+               'pending-after-client-flush-v1 vulkan-driver-identity-v1')
+        for case in ('observe', 'measure', 'suite'):
+            with self.subTest(case=case):
+                cpu = '--timeout 1..240'
+                host = SimpleNamespace(run=lambda args, **kw: SimpleNamespace(
+                    stdout=gpu if args[0].endswith('vela-slowgpu') else cpu))
+                with self.assertRaisesRegex(BenchError, 'CPU clock'):
+                    require_load_instruments(host, self.layout, self.setup, case)
+                cpu += ' cpu-clock-bracket-v1'
+                require_load_instruments(host, self.layout, self.setup, case)
 
     def test_reserved_uid_and_method_binding_survive_export(self):
         from vela_bench.campaign import latest,export_campaign,read_export
