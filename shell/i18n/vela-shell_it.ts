@@ -514,6 +514,13 @@
     </message>
 </context>
 <context>
+    <name>Dialog</name>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+</context>
+<context>
     <name>FileDialogs</name>
     <message>
         <source>Share</source>
@@ -2213,6 +2220,17 @@
     </message>
 </context>
 <context>
+    <name>Switch</name>
+    <message>
+        <source>On</source>
+        <translation>Attivato</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Disattivato</translation>
+    </message>
+</context>
+<context>
     <name>System</name>
     <message>
         <source>; echo; read -r -p &apos;Press Enter to close&apos; _</source>
@@ -2957,24 +2975,6 @@
     <message>
         <source>Bluetooth isn&apos;t responding.</source>
         <translation>Il Bluetooth non risponde.</translation>
-    </message>
-</context>
-<context>
-    <name>Dialog</name>
-    <message>
-        <source>OK</source>
-        <translation>OK</translation>
-    </message>
-</context>
-<context>
-    <name>Switch</name>
-    <message>
-        <source>On</source>
-        <translation>Attivato</translation>
-    </message>
-    <message>
-        <source>Off</source>
-        <translation>Disattivato</translation>
     </message>
 </context>
 </TS>

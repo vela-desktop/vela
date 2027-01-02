@@ -51,6 +51,10 @@
         <source>No</source>
         <translation>Nein</translation>
     </message>
+    <message>
+        <source>OK</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Request</name>
@@ -61,6 +65,17 @@
     <message>
         <source>Authentication isn&apos;t available right now.</source>
         <translation>Die Authentifizierung ist derzeit nicht verfügbar.</translation>
+    </message>
+</context>
+<context>
+    <name>Switch</name>
+    <message>
+        <source>On</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

@@ -2,6 +2,23 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="en" sourcelanguage="en">
 <context>
+    <name>PickerWindow</name>
+    <message numerus="yes">
+        <source>%n items selected</source>
+        <translation>
+            <numerusform>%n item selected</numerusform>
+            <numerusform>%n items selected</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>Save %n files here</source>
+        <translation>
+            <numerusform>Save %n file here</numerusform>
+            <numerusform>Save %n files here</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
     <name>PreviewPane</name>
     <message numerus="yes">
         <source>%n item(s) selected</source>
@@ -59,23 +76,6 @@
         <translation>
             <numerusform>%n drive</numerusform>
             <numerusform>%n drives</numerusform>
-        </translation>
-    </message>
-</context>
-<context>
-    <name>PickerWindow</name>
-    <message numerus="yes">
-        <source>%n items selected</source>
-        <translation>
-            <numerusform>%n item selected</numerusform>
-            <numerusform>%n items selected</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Save %n files here</source>
-        <translation>
-            <numerusform>Save %n file here</numerusform>
-            <numerusform>Save %n files here</numerusform>
         </translation>
     </message>
 </context>

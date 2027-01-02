@@ -219,18 +219,6 @@
         <translation>Dimensione</translation>
     </message>
     <message>
-        <source>No items match your search.</source>
-        <translation>Nessun elemento corrisponde alla ricerca.</translation>
-    </message>
-    <message>
-        <source>This folder is empty.</source>
-        <translation>Questa cartella è vuota.</translation>
-    </message>
-    <message>
-        <source>Can&apos;t find this folder.</source>
-        <translation>Impossibile trovare questa cartella.</translation>
-    </message>
-    <message>
         <source>Sorted ascending</source>
         <translation>Ordine crescente</translation>
     </message>
@@ -590,6 +578,29 @@
     </message>
 </context>
 <context>
+    <name>FolderStatus</name>
+    <message>
+        <source>Can&apos;t find this folder.</source>
+        <translation>Impossibile trovare la cartella.</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>No items match your search.</source>
+        <translation>Nessun elemento corrisponde alla ricerca.</translation>
+    </message>
+    <message>
+        <source>This folder is empty.</source>
+        <translation>La cartella è vuota.</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Riprova</translation>
+    </message>
+</context>
+<context>
     <name>HomePage</name>
     <message>
         <source>&amp;Open</source>
@@ -650,21 +661,6 @@
     <message>
         <source>Files you&apos;ve opened recently will show up here.</source>
         <translation>I file aperti di recente compariranno qui.</translation>
-    </message>
-</context>
-<context>
-    <name>IconView</name>
-    <message>
-        <source>No items match your search.</source>
-        <translation>Nessun elemento corrisponde alla ricerca.</translation>
-    </message>
-    <message>
-        <source>This folder is empty.</source>
-        <translation>Questa cartella è vuota.</translation>
-    </message>
-    <message>
-        <source>Can&apos;t find this folder.</source>
-        <translation>Impossibile trovare questa cartella.</translation>
     </message>
 </context>
 <context>
@@ -842,6 +838,129 @@
     <message>
         <source>Mute</source>
         <translation>Disattiva audio</translation>
+    </message>
+</context>
+<context>
+    <name>PickerOptions</name>
+    <message>
+        <source>Done</source>
+        <translation>Fine</translation>
+    </message>
+    <message>
+        <source>Files to save</source>
+        <translation>File da salvare</translation>
+    </message>
+    <message>
+        <source>Options</source>
+        <translation>Opzioni</translation>
+    </message>
+</context>
+<context>
+    <name>PickerPage</name>
+    <message>
+        <source>Details</source>
+        <translation>Dettagli</translation>
+    </message>
+    <message>
+        <source>Icons</source>
+        <translation>Icone</translation>
+    </message>
+    <message>
+        <source>Loading…</source>
+        <translation>Caricamento…</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>Nuova cartella</translation>
+    </message>
+    <message>
+        <source>Show hidden files (Ctrl+H)</source>
+        <translation>Mostra file nascosti (Ctrl+H)</translation>
+    </message>
+</context>
+<context>
+    <name>PickerWindow</name>
+    <message numerus="yes">
+        <source>%n items selected</source>
+        <translation>
+            <numerusform>%n elemento selezionato</numerusform>
+            <numerusform>%n elementi selezionati</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>A file already exists at %1. Saving here will replace it.</source>
+        <translation>Esiste già un file in %1. Se salvi qui, il file verrà sostituito.</translation>
+    </message>
+    <message>
+        <source>Allow editing</source>
+        <translation>Consenti modifiche</translation>
+    </message>
+    <message>
+        <source>Allow the app to edit the selection</source>
+        <translation>Consenti all’app di modificare gli elementi selezionati</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annulla</translation>
+    </message>
+    <message>
+        <source>Create</source>
+        <translation>Crea</translation>
+    </message>
+    <message>
+        <source>File name</source>
+        <translation>Nome file</translation>
+    </message>
+    <message>
+        <source>File type</source>
+        <translation>Tipo di file</translation>
+    </message>
+    <message>
+        <source>Folder name</source>
+        <translation>Nome cartella</translation>
+    </message>
+    <message>
+        <source>New folder</source>
+        <translation>Nuova cartella</translation>
+    </message>
+    <message>
+        <source>Open</source>
+        <translation>Apri</translation>
+    </message>
+    <message>
+        <source>Options…</source>
+        <translation>Opzioni…</translation>
+    </message>
+    <message>
+        <source>Replace</source>
+        <translation>Sostituisci</translation>
+    </message>
+    <message>
+        <source>Replace the existing file?</source>
+        <translation>Sostituire il file esistente?</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Salva</translation>
+    </message>
+    <message numerus="yes">
+        <source>Save %n files here</source>
+        <translation>
+            <numerusform>Salva %n file qui</numerusform>
+            <numerusform>Salva %n file qui</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>Select a file</source>
+        <translation>Seleziona un file</translation>
+    </message>
+    <message>
+        <source>Select folder</source>
+        <translation>Seleziona cartella</translation>
+    </message>
+    <message>
+        <source>Select one or more files</source>
+        <translation>Seleziona uno o più file</translation>
     </message>
 </context>
 <context>
@@ -1402,152 +1521,6 @@
     <message>
         <source>P&amp;roperties</source>
         <translation>P&amp;roprietà</translation>
-    </message>
-</context>
-<context>
-    <name>FolderStatus</name>
-    <message>
-        <source>Can&apos;t find this folder.</source>
-        <translation>Impossibile trovare la cartella.</translation>
-    </message>
-    <message>
-        <source>Loading…</source>
-        <translation>Caricamento…</translation>
-    </message>
-    <message>
-        <source>No items match your search.</source>
-        <translation>Nessun elemento corrisponde alla ricerca.</translation>
-    </message>
-    <message>
-        <source>This folder is empty.</source>
-        <translation>La cartella è vuota.</translation>
-    </message>
-    <message>
-        <source>Try again</source>
-        <translation>Riprova</translation>
-    </message>
-</context>
-<context>
-    <name>PickerOptions</name>
-    <message>
-        <source>Done</source>
-        <translation>Fine</translation>
-    </message>
-    <message>
-        <source>Files to save</source>
-        <translation>File da salvare</translation>
-    </message>
-    <message>
-        <source>Options</source>
-        <translation>Opzioni</translation>
-    </message>
-</context>
-<context>
-    <name>PickerPage</name>
-    <message>
-        <source>Details</source>
-        <translation>Dettagli</translation>
-    </message>
-    <message>
-        <source>Icons</source>
-        <translation>Icone</translation>
-    </message>
-    <message>
-        <source>Loading…</source>
-        <translation>Caricamento…</translation>
-    </message>
-    <message>
-        <source>New folder</source>
-        <translation>Nuova cartella</translation>
-    </message>
-    <message>
-        <source>Show hidden files (Ctrl+H)</source>
-        <translation>Mostra file nascosti (Ctrl+H)</translation>
-    </message>
-</context>
-<context>
-    <name>PickerWindow</name>
-    <message numerus="yes">
-        <source>%n items selected</source>
-        <translation>
-            <numerusform>%n elemento selezionato</numerusform>
-            <numerusform>%n elementi selezionati</numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>A file already exists at %1. Saving here will replace it.</source>
-        <translation>Esiste già un file in %1. Se salvi qui, il file verrà sostituito.</translation>
-    </message>
-    <message>
-        <source>Allow editing</source>
-        <translation>Consenti modifiche</translation>
-    </message>
-    <message>
-        <source>Allow the app to edit the selection</source>
-        <translation>Consenti all’app di modificare gli elementi selezionati</translation>
-    </message>
-    <message>
-        <source>Cancel</source>
-        <translation>Annulla</translation>
-    </message>
-    <message>
-        <source>Create</source>
-        <translation>Crea</translation>
-    </message>
-    <message>
-        <source>File name</source>
-        <translation>Nome file</translation>
-    </message>
-    <message>
-        <source>File type</source>
-        <translation>Tipo di file</translation>
-    </message>
-    <message>
-        <source>Folder name</source>
-        <translation>Nome cartella</translation>
-    </message>
-    <message>
-        <source>New folder</source>
-        <translation>Nuova cartella</translation>
-    </message>
-    <message>
-        <source>Open</source>
-        <translation>Apri</translation>
-    </message>
-    <message>
-        <source>Options…</source>
-        <translation>Opzioni…</translation>
-    </message>
-    <message>
-        <source>Replace</source>
-        <translation>Sostituisci</translation>
-    </message>
-    <message>
-        <source>Replace the existing file?</source>
-        <translation>Sostituire il file esistente?</translation>
-    </message>
-    <message>
-        <source>Save</source>
-        <translation>Salva</translation>
-    </message>
-    <message numerus="yes">
-        <source>Save %n files here</source>
-        <translation>
-            <numerusform>Salva %n file qui</numerusform>
-            <numerusform>Salva %n file qui</numerusform>
-        </translation>
-    </message>
-    <message>
-        <source>Select a file</source>
-        <translation>Seleziona un file</translation>
-    </message>
-    <message>
-        <source>Select folder</source>
-        <translation>Seleziona cartella</translation>
-    </message>
-    <message>
-        <source>Select one or more files</source>
-        <translation>Seleziona uno o più file</translation>
     </message>
 </context>
 <context>
