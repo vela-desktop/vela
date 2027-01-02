@@ -141,10 +141,6 @@ Specifiche sistema
         <translation>Supporto</translation>
     </message>
     <message>
-        <source>Report a problem</source>
-        <translation>Segnala un problema</translation>
-    </message>
-    <message>
         <source>Create a diagnostic report to send to Vela&apos;s developers</source>
         <translation>Crea un report diagnostico da inviare agli sviluppatori di Vela</translation>
     </message>
@@ -256,10 +252,6 @@ Specifiche sistema
         <translation>Pulsanti, selezioni, elementi attivi della barra delle applicazioni e dei menu</translation>
     </message>
     <message>
-        <source>Themes</source>
-        <translation>Temi</translation>
-    </message>
-    <message>
         <source>Source</source>
         <translation>Origine</translation>
     </message>
@@ -294,10 +286,6 @@ Specifiche sistema
     <message>
         <source>Color %1 of %2</source>
         <translation>Colore %1 di %2</translation>
-    </message>
-    <message>
-        <source>Custom color</source>
-        <translation>Colore personalizzato</translation>
     </message>
     <message>
         <source>View colors</source>
@@ -370,10 +358,6 @@ Specifiche sistema
         <translation>Vista</translation>
     </message>
     <message>
-        <source>Magnifier</source>
-        <translation>Lente di ingrandimento</translation>
-    </message>
-    <message>
         <source>Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it</source>
         <translation>Win+più apre la lente e ingrandisce, Win+meno riduce, Win+Esc la chiude</translation>
     </message>
@@ -384,10 +368,6 @@ Specifiche sistema
     <message>
         <source>How much each press of Win+Plus zooms in</source>
         <translation>Di quanto ingrandisce ogni pressione di Win+più</translation>
-    </message>
-    <message>
-        <source>Color filters</source>
-        <translation>Filtri colore</translation>
     </message>
     <message>
         <source>To see photos and colors better, or to tell colors apart with color blindness</source>
@@ -414,14 +394,6 @@ Specifiche sistema
         <translation>Effetti visivi</translation>
     </message>
     <message>
-        <source>Animation effects</source>
-        <translation>Effetti di animazione</translation>
-    </message>
-    <message>
-        <source>Animation duration</source>
-        <translation>Durata delle animazioni</translation>
-    </message>
-    <message>
         <source>How long they take, compared with Vela&apos;s suggested durations (the mark). Double-click the knob to go back to them</source>
         <translation>Quanto durano, rispetto alle durate consigliate da Vela (la tacca). Doppio clic sul cursore per tornarci</translation>
     </message>
@@ -436,10 +408,6 @@ Specifiche sistema
     <message>
         <source>Windows and panels move as they open, close and change. Off, they only fade, briefly</source>
         <translation>Finestre e pannelli si muovono quando si aprono, si chiudono e cambiano. Disattivati, svaniscono soltanto, in breve</translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
-        <translation>Tasti permanenti</translation>
     </message>
     <message>
         <source>Shift, Ctrl, Alt and Win pressed and released apply to the next key: shortcuts are typed one key at a time. Pressed twice, they stay locked</source>
@@ -495,16 +463,8 @@ Specifiche sistema
 <context>
     <name>AppsPage</name>
     <message>
-        <source>Installed apps</source>
-        <translation>App installate</translation>
-    </message>
-    <message>
         <source>Uninstall and search apps</source>
         <translation>Disinstalla e cerca le app</translation>
-    </message>
-    <message>
-        <source>Default apps</source>
-        <translation>App predefinite</translation>
     </message>
     <message>
         <source>The apps that open web pages, mail, music, photos and other files</source>
@@ -592,10 +552,6 @@ Specifiche sistema
         <translation>Non c&apos;è un adattatore Bluetooth, o il servizio bluetooth non è attivo.</translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
-    </message>
-    <message>
         <source>Off</source>
         <translation>Disattivato</translation>
     </message>
@@ -606,10 +562,6 @@ Specifiche sistema
     <message>
         <source>Mouse, keyboard, pen, audio, displays and docks, other devices</source>
         <translation>Mouse, tastiera, penna, audio, schermi e dock, altri dispositivi</translation>
-    </message>
-    <message>
-        <source>Add device</source>
-        <translation>Aggiungi dispositivo</translation>
     </message>
     <message>
         <source>Remove</source>
@@ -656,24 +608,12 @@ Specifiche sistema
         <translation>Quello che usa questo PC</translation>
     </message>
     <message>
-        <source>Mouse</source>
-        <translation>Mouse</translation>
-    </message>
-    <message>
         <source>Buttons, pointer speed, scrolling</source>
         <translation>Pulsanti, velocità del puntatore, scorrimento</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Tocchi, gesti, scorrimento</translation>
-    </message>
-    <message>
-        <source>Sound</source>
-        <translation>Audio</translation>
     </message>
     <message>
         <source>Where sound from connected devices goes</source>
@@ -825,20 +765,12 @@ Specifiche sistema
         <translation>Impostazioni correlate</translation>
     </message>
     <message>
-        <source>Snipping Tool</source>
-        <translation>Strumento di cattura</translation>
-    </message>
-    <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
         <translation>Win+Maiusc+S o Stamp: un rettangolo, una finestra o lo schermo intero, copiati negli Appunti e salvati in Immagini &gt; Screenshot</translation>
     </message>
 </context>
 <context>
     <name>ColorsPage</name>
-    <message>
-        <source>Choose your mode</source>
-        <translation>Scegli la modalità</translation>
-    </message>
     <message>
         <source>Change the colors of Vela and your apps (light or dark)</source>
         <translation>Cambia i colori di Vela e delle app (chiaro o scuro)</translation>
@@ -1272,10 +1204,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Fuso orario</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Formato dell&apos;ora</translation>
-    </message>
-    <message>
         <source>In the taskbar, the notification center, the lock screen and here</source>
         <translation>Nella barra delle applicazioni, nel centro notifiche, nella schermata di blocco e qui</translation>
     </message>
@@ -1286,10 +1214,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>12-hour (%1)</source>
         <translation>12 ore (%1)</translation>
-    </message>
-    <message>
-        <source>Date format</source>
-        <translation>Formato della data</translation>
     </message>
     <message>
         <source>Everywhere in Vela</source>
@@ -1631,10 +1555,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Luminosità e colore</translation>
     </message>
     <message>
-        <source>Night light</source>
-        <translation>Luce notturna</translation>
-    </message>
-    <message>
         <source>Use warmer colors to help you sleep</source>
         <translation>Usa colori più caldi per aiutarti a dormire</translation>
     </message>
@@ -1683,10 +1603,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Advanced</source>
         <translation>Avanzate</translation>
-    </message>
-    <message>
-        <source>Refresh rate</source>
-        <translation>Frequenza di aggiornamento</translation>
     </message>
     <message>
         <source>A higher refresh rate makes motion smoother, but uses more power</source>
@@ -1765,10 +1681,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostazioni correlate</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Sfondo</translation>
-    </message>
-    <message>
         <source>Keep these display settings?</source>
         <translation>Mantenere queste impostazioni dello schermo?</translation>
     </message>
@@ -1827,24 +1739,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostazioni consigliate</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Sfondo</translation>
-    </message>
-    <message>
         <source>Pictures, colors and photos for your desktop</source>
         <translation>Immagini, colori e foto per il desktop</translation>
     </message>
     <message>
-        <source>Colors</source>
-        <translation>Colori</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Colore principale, modalità chiara o scura per le app</translation>
-    </message>
-    <message>
-        <source>Display</source>
-        <translation>Schermo</translation>
     </message>
     <message>
         <source>Resolution, scale, refresh rate</source>
@@ -1853,10 +1753,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Bluetooth devices</source>
         <translation>Dispositivi Bluetooth</translation>
-    </message>
-    <message>
-        <source>Bluetooth</source>
-        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Off</source>
@@ -1932,10 +1828,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 </context>
 <context>
     <name>KeyboardLayoutsPage</name>
-    <message>
-        <source>Keyboard layout</source>
-        <translation>Layout di tastiera</translation>
-    </message>
     <message>
         <source>Set by environment variables</source>
         <translation>Impostato dalle variabili d&apos;ambiente</translation>
@@ -2032,24 +1924,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 <context>
     <name>KeyboardPage</name>
     <message>
-        <source>Layouts</source>
-        <translation>Layout</translation>
-    </message>
-    <message>
         <source>The keyboard layouts you type with, and Win+Space between them</source>
         <translation>I layout di tastiera con cui scrivi, e Win+Spazio per passare dall&apos;uno all&apos;altro</translation>
     </message>
     <message>
-        <source>Typing</source>
-        <translation>Digitazione</translation>
-    </message>
-    <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
         <translation>Ripetizione dei tasti, Bloc Maiusc, Compose e tastierino</translation>
-    </message>
-    <message>
-        <source>Custom shortcuts</source>
-        <translation>Scorciatoie personalizzate</translation>
     </message>
     <message>
         <source>Your own key combinations to open apps, commands, links and files</source>
@@ -2289,10 +2169,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Tasti</translation>
     </message>
     <message>
-        <source>Caps Lock key</source>
-        <translation>Tasto Bloc Maiusc</translation>
-    </message>
-    <message>
         <source>Used as the Compose key</source>
         <translation>Usato come tasto Compose</translation>
     </message>
@@ -2319,10 +2195,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Off</source>
         <translation>Disattivato</translation>
-    </message>
-    <message>
-        <source>Compose key</source>
-        <translation>Tasto Compose</translation>
     </message>
     <message>
         <source>Your layout types characters with AltGr, which is Right Alt: they need another AltGr key now.</source>
@@ -2414,10 +2286,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <source>As it was</source>
         <comment>Num Lock</comment>
         <translation>Com&apos;era</translation>
-    </message>
-    <message>
-        <source>Show Caps Lock on screen</source>
-        <translation>Mostra Bloc Maiusc sullo schermo</translation>
     </message>
     <message>
         <source>For a moment, each time Caps Lock turns on or off</source>
@@ -2577,16 +2445,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostazioni correlate</translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
         <translation>Tocchi, gesti, scorrimento</translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
-        <translation>Accessibilità</translation>
     </message>
     <message>
         <source>Magnifier, color filters, sticky keys</source>
@@ -2653,10 +2513,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>nmcli is needed to see and change connections.</source>
         <translation>Serve nmcli per vedere e cambiare le connessioni.</translation>
-    </message>
-    <message>
-        <source>Wi-Fi</source>
-        <translation>Wi-Fi</translation>
     </message>
     <message>
         <source>Connected to </source>
@@ -2766,10 +2622,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 <context>
     <name>NightLightPage</name>
     <message>
-        <source>Night light</source>
-        <translation>Luce notturna</translation>
-    </message>
-    <message>
         <source>Warmer colors in the evening, to ease eye strain and help you sleep</source>
         <translation>Colori più caldi la sera, per affaticare meno la vista e aiutare il sonno</translation>
     </message>
@@ -2825,16 +2677,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 <context>
     <name>NotificationsPage</name>
     <message>
-        <source>Notifications</source>
-        <translation>Notifiche</translation>
-    </message>
-    <message>
         <source>Alerts from apps and the system, in the bottom-right corner and in the notification center (Win+N)</source>
         <translation>Avvisi dalle app e dal sistema, nell&apos;angolo in basso a destra e nel centro notifiche (Win+N)</translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
-        <translation>Non disturbare</translation>
     </message>
     <message>
         <source>Notifications go straight to the notification center, without popping up</source>
@@ -2847,10 +2691,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>While an app shares or records the screen, notifications wait in the notification center</source>
         <translation>Mentre un&apos;app condivide o registra lo schermo, le notifiche aspettano nel centro notifiche</translation>
-    </message>
-    <message>
-        <source>Show the number of notifications</source>
-        <translation>Mostra il numero di notifiche</translation>
     </message>
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
@@ -2886,20 +2726,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Seleziona un tema da applicare</translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation>Sfondo</translation>
-    </message>
-    <message>
-        <source>Colors</source>
-        <translation>Colori</translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
         <translation>Colore principale, modalità chiara o scura delle app</translation>
-    </message>
-    <message>
-        <source>Themes</source>
-        <translation>Temi</translation>
     </message>
     <message>
         <source>Installed themes, your own, the system font, icons and cursor</source>
@@ -2910,16 +2738,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Elementi e comportamenti, stili della barra e delle impostazioni rapide</translation>
     </message>
     <message>
-        <source>Context menu</source>
-        <translation>Menù contestuale</translation>
-    </message>
-    <message>
         <source>The entries of the right-click menus, those apps add too</source>
         <translation>Le voci dei menù del tasto destro, anche quelle aggiunte dalle app</translation>
-    </message>
-    <message>
-        <source>Start</source>
-        <translation>Start</translation>
     </message>
     <message>
         <source>Desktop background picture, desktop icons</source>
@@ -2928,10 +2748,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>The Start button&apos;s icon, pinned apps, style of the Start menu</source>
         <translation>Icona del pulsante Start, app aggiunte, stile del menu Start</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Barra delle applicazioni</translation>
     </message>
     <message>
         <source>Background picture and media controls</source>
@@ -3003,10 +2819,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Turn off the screen after</source>
         <translation>Spegni lo schermo dopo</translation>
-    </message>
-    <message>
-        <source>Suspend after</source>
-        <translation>Sospendi dopo</translation>
     </message>
     <message>
         <source>Automatic suspend unavailable</source>
@@ -4044,10 +3856,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Convertiti: %1</translation>
     </message>
     <message>
-        <source>Sample rate</source>
-        <translation>Frequenza di campionamento</translation>
-    </message>
-    <message>
         <source>Following the system, it changes with what plays</source>
         <translation>Seguendo il sistema, cambia in base a cosa suona</translation>
     </message>
@@ -4103,10 +3911,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Batteria %1%</translation>
     </message>
     <message>
-        <source>Properties</source>
-        <translation>Proprietà</translation>
-    </message>
-    <message>
         <source>Couldn&apos;t change mute. Check the device state.</source>
         <translation>Impossibile attivare o disattivare l&apos;audio. Controlla lo stato del dispositivo.</translation>
     </message>
@@ -4159,10 +3963,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Spento</translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation>Mixer volume</translation>
-    </message>
-    <message>
         <source>Each app&apos;s volume, and the devices it uses</source>
         <translation>Il volume di ogni app e i dispositivi che usa</translation>
     </message>
@@ -4177,10 +3977,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Custom</source>
         <translation>Personalizzata</translation>
-    </message>
-    <message>
-        <source>Sample rate</source>
-        <translation>Frequenza di campionamento</translation>
     </message>
     <message>
         <source>Sound plays at its own rate, without conversion</source>
@@ -4199,10 +3995,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Impostata altrove: %1 Hz</translation>
     </message>
     <message>
-        <source>Restart audio</source>
-        <translation>Riavvia l&apos;audio</translation>
-    </message>
-    <message>
         <source>If sound is stuck. Sound stops for a few seconds, and apps reconnect.</source>
         <translation>Se l&apos;audio è bloccato. L&apos;audio si interrompe per qualche secondo e le app si ricollegano.</translation>
     </message>
@@ -4217,10 +4009,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 </context>
 <context>
     <name>StartIconCard</name>
-    <message>
-        <source>Start button icon</source>
-        <translation>Icona del pulsante Start</translation>
-    </message>
     <message>
         <source>The logo of %1</source>
         <translation>Il logo di %1</translation>
@@ -4256,10 +4044,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 </context>
 <context>
     <name>StartPage</name>
-    <message>
-        <source>Start</source>
-        <translation>Start</translation>
-    </message>
     <message>
         <source>Show pinned apps</source>
         <translation>Mostra le app aggiunte</translation>
@@ -4309,14 +4093,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Cestino</translation>
     </message>
     <message>
-        <source>Shortcuts beside Power</source>
-        <translation>Scorciatoie accanto ad Alimentazione</translation>
-    </message>
-    <message>
-        <source>Hidden apps</source>
-        <translation>App nascoste</translation>
-    </message>
-    <message>
         <source>No apps are hidden</source>
         <translation>Nessuna app è nascosta</translation>
     </message>
@@ -4335,10 +4111,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Search</source>
         <translation>Ricerca</translation>
-    </message>
-    <message>
-        <source>Remember which apps I use</source>
-        <translation>Ricorda le app che uso</translation>
     </message>
     <message>
         <source>Among equal matches, the apps you open most come first. Kept on this computer only</source>
@@ -4566,24 +4338,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 <context>
     <name>SystemPage</name>
     <message>
-        <source>Display</source>
-        <translation>Schermo</translation>
-    </message>
-    <message>
         <source>Monitors, brightness, resolution, scale</source>
         <translation>Monitor, luminosità, risoluzione, scala</translation>
     </message>
     <message>
-        <source>Sound</source>
-        <translation>Audio</translation>
-    </message>
-    <message>
         <source>Volume levels, output, input, sound devices</source>
         <translation>Livelli del volume, output, input, dispositivi audio</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Notifiche</translation>
     </message>
     <message>
         <source>Alerts from apps and the system, do not disturb, their number by the clock</source>
@@ -4596,10 +4356,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Screen, sleep and battery notifications</source>
         <translation>Schermo, sospensione e notifiche della batteria</translation>
-    </message>
-    <message>
-        <source>Clipboard</source>
-        <translation>Appunti</translation>
     </message>
     <message>
         <source>Clipboard history (Win+V), clear</source>
@@ -4662,20 +4418,12 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Seleziona il gestore delle password</translation>
     </message>
     <message>
-        <source>Updates</source>
-        <translation>Aggiornamenti</translation>
-    </message>
-    <message>
         <source>Managed by your system</source>
         <translation>Gestiti dal sistema</translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Controlla aggiornamenti, novità, canale di aggiornamento</translation>
-    </message>
-    <message>
-        <source>About</source>
-        <translation>Informazioni</translation>
     </message>
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
@@ -4847,20 +4595,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Le finestre aperte e i desktop virtuali (anche con Win+Tab)</translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation>Formato dell&apos;ora</translation>
-    </message>
-    <message>
-        <source>Show seconds</source>
-        <translation>Mostra i secondi</translation>
-    </message>
-    <message>
         <source>In the taskbar&apos;s clock</source>
         <translation>Nell&apos;orologio della barra delle applicazioni</translation>
-    </message>
-    <message>
-        <source>Show the date</source>
-        <translation>Mostra la data</translation>
     </message>
     <message>
         <source>Clock</source>
@@ -4943,10 +4679,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Stili</translation>
     </message>
     <message>
-        <source>Taskbar</source>
-        <translation>Barra delle applicazioni</translation>
-    </message>
-    <message>
         <source>Quick settings and notification center</source>
         <translation>Impostazioni rapide e centro notifiche</translation>
     </message>
@@ -4957,10 +4689,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>24-hour or 12-hour, in Date &amp; time</source>
         <translation>24 o 12 ore, in Data e ora</translation>
-    </message>
-    <message>
-        <source>Notifications</source>
-        <translation>Notifiche</translation>
     </message>
     <message>
         <source>Do not disturb, the number of notifications next to the clock</source>
@@ -5007,10 +4735,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>The theme, and the styles and accent color over it</source>
         <translation>Il tema, con gli stili e il colore principale sopra di esso</translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
-        <translation>Barra delle applicazioni</translation>
     </message>
     <message>
         <source>Start menu</source>
@@ -5187,10 +4911,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 <context>
     <name>TimeLanguagePage</name>
     <message>
-        <source>Date &amp; time</source>
-        <translation>Data e ora</translation>
-    </message>
-    <message>
         <source>Time zone, automatic clock settings, time format</source>
         <translation>Fuso orario, impostazioni automatiche dell&apos;orologio, formato dell&apos;ora</translation>
     </message>
@@ -5209,14 +4929,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
 </context>
 <context>
     <name>TouchLink</name>
-    <message>
-        <source>Touch</source>
-        <translation>Tocco</translation>
-    </message>
-    <message>
-        <source>Touchscreen</source>
-        <translation>Touchscreen</translation>
-    </message>
     <message>
         <source>Press and hold, double tap, touch indicator</source>
         <translation>Pressione prolungata, doppio tocco, indicatore di tocco</translation>
@@ -5316,10 +5028,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>These settings apply when there&apos;s a touchpad, for example on a laptop.</source>
         <translation>Queste impostazioni valgono quando c&apos;è un touchpad, per esempio su un portatile.</translation>
-    </message>
-    <message>
-        <source>Touchpad</source>
-        <translation>Touchpad</translation>
     </message>
     <message>
         <source>Leave the touchpad on when a mouse is connected</source>
@@ -5521,10 +5229,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Not on metered connections</source>
         <translation>Non sulle connessioni a consumo</translation>
-    </message>
-    <message>
-        <source>Update channel</source>
-        <translation>Canale di aggiornamento</translation>
     </message>
     <message>
         <source>Tested, signed releases</source>
@@ -5732,10 +5436,6 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Install now</source>
         <translation>Installa ora</translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
-        <translation>Controlla aggiornamenti</translation>
     </message>
     <message>
         <source>Sign out to finish updating. Until then, the version you signed in with keeps running.</source>

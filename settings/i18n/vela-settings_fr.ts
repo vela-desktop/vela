@@ -138,10 +138,6 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Report a problem</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Create a diagnostic report to send to Vela&apos;s developers</source>
         <translation type="unfinished"></translation>
     </message>
@@ -253,10 +249,6 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Themes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Source</source>
         <translation type="unfinished"></translation>
     </message>
@@ -290,10 +282,6 @@ System specifications
     </message>
     <message>
         <source>Color %1 of %2</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Custom color</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -367,10 +355,6 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Magnifier</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Win+Plus opens the magnifier and zooms in, Win+Minus zooms out, Win+Esc closes it</source>
         <translation type="unfinished"></translation>
     </message>
@@ -380,10 +364,6 @@ System specifications
     </message>
     <message>
         <source>How much each press of Win+Plus zooms in</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Color filters</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -411,14 +391,6 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Animation effects</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Animation duration</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>How long they take, compared with Vela&apos;s suggested durations (the mark). Double-click the knob to go back to them</source>
         <translation type="unfinished"></translation>
     </message>
@@ -432,10 +404,6 @@ System specifications
     </message>
     <message>
         <source>Windows and panels move as they open, close and change. Off, they only fade, briefly</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -492,15 +460,7 @@ System specifications
 <context>
     <name>AppsPage</name>
     <message>
-        <source>Installed apps</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Uninstall and search apps</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Default apps</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -589,10 +549,6 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Off</source>
         <translation type="unfinished"></translation>
     </message>
@@ -602,10 +558,6 @@ System specifications
     </message>
     <message>
         <source>Mouse, keyboard, pen, audio, displays and docks, other devices</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Add device</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -653,23 +605,11 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Mouse</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Buttons, pointer speed, scrolling</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Sound</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -822,20 +762,12 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Snipping Tool</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
     <name>ColorsPage</name>
-    <message>
-        <source>Choose your mode</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Change the colors of Vela and your apps (light or dark)</source>
         <translation type="unfinished"></translation>
@@ -1267,10 +1199,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>In the taskbar, the notification center, the lock screen and here</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1280,10 +1208,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>12-hour (%1)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Date format</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1626,10 +1550,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Night light</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Use warmer colors to help you sleep</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1677,10 +1597,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Advanced</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Refresh rate</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1760,10 +1676,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Keep these display settings?</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1822,23 +1734,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Pictures, colors and photos for your desktop</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Colors</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Display</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1847,10 +1747,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Bluetooth devices</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Bluetooth</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1927,10 +1823,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>KeyboardLayoutsPage</name>
-    <message>
-        <source>Keyboard layout</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Set by environment variables</source>
         <translation type="unfinished"></translation>
@@ -2027,23 +1919,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>KeyboardPage</name>
     <message>
-        <source>Layouts</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The keyboard layouts you type with, and Win+Space between them</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Typing</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Custom shortcuts</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2284,10 +2164,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Caps Lock key</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Used as the Compose key</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2313,10 +2189,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Off</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Compose key</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2408,10 +2280,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>As it was</source>
         <comment>Num Lock</comment>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show Caps Lock on screen</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2572,15 +2440,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Touchpad</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Taps, gestures, scrolling</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2647,10 +2507,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>nmcli is needed to see and change connections.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Wi-Fi</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2761,10 +2617,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>NightLightPage</name>
     <message>
-        <source>Night light</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Warmer colors in the evening, to ease eye strain and help you sleep</source>
         <translation type="unfinished"></translation>
     </message>
@@ -2820,15 +2672,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>NotificationsPage</name>
     <message>
-        <source>Notifications</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Alerts from apps and the system, in the bottom-right corner and in the notification center (Win+N)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2841,10 +2685,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>While an app shares or records the screen, notifications wait in the notification center</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show the number of notifications</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2881,19 +2721,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Background</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Colors</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Accent color, light or dark mode for apps</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Themes</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2905,15 +2733,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Context menu</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>The entries of the right-click menus, those apps add too</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Start</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2922,10 +2742,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>The Start button&apos;s icon, pinned apps, style of the Start menu</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2997,10 +2813,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Turn off the screen after</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Suspend after</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4039,10 +3851,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Sample rate</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Following the system, it changes with what plays</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4098,10 +3906,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Properties</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Couldn&apos;t change mute. Check the device state.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4154,10 +3958,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Each app&apos;s volume, and the devices it uses</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4171,10 +3971,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Custom</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Sample rate</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4194,10 +3990,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Restart audio</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>If sound is stuck. Sound stops for a few seconds, and apps reconnect.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4212,10 +4004,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>StartIconCard</name>
-    <message>
-        <source>Start button icon</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>The logo of %1</source>
         <translation type="unfinished"></translation>
@@ -4251,10 +4039,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>StartPage</name>
-    <message>
-        <source>Start</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Show pinned apps</source>
         <translation type="unfinished"></translation>
@@ -4304,14 +4088,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Shortcuts beside Power</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Hidden apps</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>No apps are hidden</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4329,10 +4105,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Search</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Remember which apps I use</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4561,23 +4333,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>SystemPage</name>
     <message>
-        <source>Display</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Monitors, brightness, resolution, scale</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Sound</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Volume levels, output, input, sound devices</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Notifications</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4586,10 +4346,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Screen and sleep, power mode</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Clipboard</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4657,19 +4413,11 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Updates</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Managed by your system</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>About</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4842,19 +4590,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Time format</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show seconds</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>In the taskbar&apos;s clock</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Show the date</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4938,10 +4674,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Taskbar</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Quick settings and notification center</source>
         <translation type="unfinished"></translation>
     </message>
@@ -4951,10 +4683,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>24-hour or 12-hour, in Date &amp; time</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Notifications</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5001,10 +4729,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>The theme, and the styles and accent color over it</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Taskbar</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5182,10 +4906,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 <context>
     <name>TimeLanguagePage</name>
     <message>
-        <source>Date &amp; time</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Time zone, automatic clock settings, time format</source>
         <translation type="unfinished"></translation>
     </message>
@@ -5204,14 +4924,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
 </context>
 <context>
     <name>TouchLink</name>
-    <message>
-        <source>Touch</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Touchscreen</source>
-        <translation type="unfinished"></translation>
-    </message>
     <message>
         <source>Press and hold, double tap, touch indicator</source>
         <translation type="unfinished"></translation>
@@ -5310,10 +5022,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>These settings apply when there&apos;s a touchpad, for example on a laptop.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Touchpad</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5515,10 +5223,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Not on metered connections</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Update channel</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -5726,10 +5430,6 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Install now</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Check for updates</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

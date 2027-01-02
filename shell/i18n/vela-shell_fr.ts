@@ -149,13 +149,6 @@
     </message>
 </context>
 <context>
-    <name>BluetoothDialog</name>
-    <message>
-        <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
     <name>BluetoothPrompts</name>
     <message>
         <source>Pair with %1?</source>
@@ -712,15 +705,7 @@
 <context>
     <name>NotificationCenter</name>
     <message>
-        <source>Notifications</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Silenced while your screen is shared</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Do not disturb</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1001,10 +986,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Wi-Fi</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Network</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1013,23 +994,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Airplane mode</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Energy saver</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Night light</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Accessibility</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1109,10 +1078,6 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Volume mixer</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Speakers</source>
         <translation type="unfinished"></translation>
     </message>
@@ -1122,18 +1087,6 @@
     </message>
     <message>
         <source>More volume settings</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Magnifier</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Color filters</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Sticky keys</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
