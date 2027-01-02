@@ -1,0 +1,120 @@
+{
+  "collected_at": "2027-01-02T10:20:52+00:00",
+  "coverage": "top_10_only",
+  "popular_paths": [
+    {
+      "count": 261,
+      "path": "/vela-desktop/vela",
+      "title": "Overview",
+      "uniques": 145
+    },
+    {
+      "count": 28,
+      "path": "/vela-desktop/vela/issues",
+      "title": "/issues",
+      "uniques": 14
+    },
+    {
+      "count": 21,
+      "path": "/vela-desktop/vela/blob/v0.2.0/scripts/private-session.py",
+      "title": "/blob/v0.2.0/scripts/private-session.py",
+      "uniques": 9
+    },
+    {
+      "count": 16,
+      "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
+      "title": "/blob/main/docs/screenshots/files.webp",
+      "uniques": 15
+    },
+    {
+      "count": 16,
+      "path": "/vela-desktop/vela/pulls",
+      "title": "/pulls",
+      "uniques": 9
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/releases",
+      "title": "/releases",
+      "uniques": 8
+    },
+    {
+      "count": 8,
+      "path": "/vela-desktop/vela/releases/tag/v0.2.1",
+      "title": "/releases/tag/v0.2.1",
+      "uniques": 8
+    },
+    {
+      "count": 6,
+      "path": "/vela-desktop/vela/commits",
+      "title": "/commits",
+      "uniques": 5
+    },
+    {
+      "count": 6,
+      "path": "/vela-desktop/vela/tree/main",
+      "title": "/tree/main",
+      "uniques": 4
+    },
+    {
+      "count": 6,
+      "path": "/vela-desktop/vela/blob/main/docs/installation.md",
+      "title": "/blob/main/docs/installation.md",
+      "uniques": 3
+    }
+  ],
+  "referrers": [
+    {
+      "count": 44,
+      "referrer": "velade.org",
+      "uniques": 28
+    },
+    {
+      "count": 43,
+      "referrer": "Google",
+      "uniques": 37
+    },
+    {
+      "count": 28,
+      "referrer": "github.com",
+      "uniques": 20
+    },
+    {
+      "count": 16,
+      "referrer": "reddit.com",
+      "uniques": 11
+    },
+    {
+      "count": 10,
+      "referrer": "yandex.ru",
+      "uniques": 6
+    },
+    {
+      "count": 8,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 7
+    },
+    {
+      "count": 8,
+      "referrer": "chatgpt.com",
+      "uniques": 6
+    },
+    {
+      "count": 3,
+      "referrer": "Bing",
+      "uniques": 3
+    },
+    {
+      "count": 3,
+      "referrer": "search.brave.com",
+      "uniques": 3
+    },
+    {
+      "count": 1,
+      "referrer": "forum.endeavouros.com",
+      "uniques": 1
+    }
+  ],
+  "schema_version": 1,
+  "window": "rolling_14_days"
+}
