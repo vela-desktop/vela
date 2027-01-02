@@ -218,7 +218,9 @@ def _load(client, traces):
         """The same choice as the findings, so the plot always shows the reported stalls."""
         shares, rates = ([rows[mode, metric]["range"] for rows in client.values() if (mode, metric) in rows]
                          for metric in ("motion/gap_fraction", _FPS))
-        return max((span[1] for span in shares), default=0), -min((span[0] for span in rates), default=math.inf)
+        # A partial rate cannot break a tie, even when it is the lowest one.
+        rate = min(span[0] for span in rates) if rates and len(rates) == len(client) else math.inf
+        return max((span[1] for span in shares), default=0), -rate
 
     def slowest(rows, mode):
         row = rows.get((mode, _FPS))
@@ -228,7 +230,7 @@ def _load(client, traces):
     worst = max(scores, key=scores.get)
     if scores[worst][0]:
         reason = "This load had the highest share of long intervals in one block. "
-    elif all((mode, _FPS) in rows for rows in client.values() for mode in _LOADS):
+    elif all(math.isfinite(score[1]) for score in scores.values()):
         reason = "No load produced a long interval. This load had the lowest effective rate in one block. "
     elif math.isfinite(scores[worst][1]):
         reason = "Only some loads have complete frame rates. This trace shows an eligible load. "
